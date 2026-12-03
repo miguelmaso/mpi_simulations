@@ -14,7 +14,8 @@
 #   timings.csv   una fila por nprocs, tiempos = máximo entre ranks
 #   logs/npN.log  salida completa de cada lanzamiento
 #   info.txt      máquina, versiones y parámetros (para reproducir)
-# Resumen:  julia scripts/summarize_scaling.jl results/scaling/strong_<fecha>/timings.csv
+#   summary.txt   speedup y eficiencia por fase
+#   scaling.png   tiempos apilados y eficiencias (scripts/plot_scaling.jl)
 # =============================================================================
 set -euo pipefail
 
@@ -74,4 +75,5 @@ for p in $NPROCS; do
 done
 
 echo
-julia scripts/summarize_scaling.jl "$CSV" | tee "$OUT/summary.txt"
+julia --project=. scripts/summarize_scaling.jl "$CSV" | tee "$OUT/summary.txt"
+julia --project=. scripts/plot_scaling.jl "$OUT"
