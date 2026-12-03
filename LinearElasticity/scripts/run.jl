@@ -1,6 +1,9 @@
 # Uso:
-#   ./mpiexecjl -n 4 --project=. julia scripts/run.jl
-#   ./mpiexecjl -n 4 --project=. julia scripts/run.jl --cells 80 8 8 --parts 2 2 1 --nullspace
+#   ./mpiexecjl -n 4 --project=. julia -t 1 scripts/run.jl
+#   ./mpiexecjl -n 4 --project=. julia -t 1 scripts/run.jl --cells 80 8 8 --parts 2 2 1 --nullspace
+#
+# -t 1: un solo hilo de Julia, sin el hilo interactivo que Julia ≥ 1.12 crea por
+# defecto. Con ese hilo, PETSc provoca un segmentation fault al cerrar el proceso.
 #
 # Opciones:
 #   --cells nx ny nz     número de elementos

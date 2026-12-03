@@ -38,7 +38,7 @@ el mismo con el que está compilado PETSc_jll), así que no hace falta MPI del s
 ## Ejecución
 
 ```bash
-./mpiexecjl -n 4 --project=. julia scripts/run.jl
+./mpiexecjl -n 4 --project=. julia -t 1 scripts/run.jl
 ```
 
 Opciones: `--cells nx ny nz`, `--parts px py pz` (por defecto `(nprocs,1,1)`),
@@ -47,7 +47,7 @@ Opciones: `--cells nx ny nz`, `--parts px py pz` (por defecto `(nprocs,1,1)`),
 resuelve un problema diminuto para que la compilación JIT no entre en los tiempos. Ejemplo:
 
 ```bash
-./mpiexecjl -n 4 --project=. julia scripts/run.jl --order 2 --cells 80 8 8 --parts 2 2 1
+./mpiexecjl -n 4 --project=. julia -t 1 scripts/run.jl --order 2 --cells 80 8 8 --parts 2 2 1
 ```
 
 Sin MPI (modo debug de PartitionedArrays, útil para desarrollar):
@@ -75,7 +75,8 @@ compilación JIT de Julia en estas mallas pequeñas.
 scripts/strong_scaling.sh
 ```
 
-Lanza la malla Q2 de 192×16×16 (≈1.26M DOFs) con p = 1, 2, 3, 4, 6, 8, 12 y deja en
+Lanza la malla Q2 de 144×12×12 (540k DOFs, unos 14 GB de pico con p = 1) con
+p = 1, 2, 3, 4, 6, 8, 12 y deja en
 `results/scaling/strong_<fecha>/` el CSV de tiempos, los logs y un resumen con speedup y
 eficiencia (`scripts/summarize_scaling.jl`). Los parámetros se cambian con variables de
 entorno, por ejemplo `NPROCS="1 2 4" CELLS="96 8 8" scripts/strong_scaling.sh`.
@@ -94,7 +95,7 @@ apuntar GridapPETSc a una instalación de PETSc del sistema (`JULIA_PETSC_LIBRAR
 y `] build GridapPETSc`). Después se lanza con el `mpiexec`/`srun` del clúster:
 
 ```bash
-srun -n 64 julia --project=. scripts/run.jl --cells 200 20 20 --parts 4 4 4
+srun -n 64 julia -t 1 --project=. scripts/run.jl --cells 200 20 20 --parts 4 4 4
 ```
 
 ## Siguientes pasos posibles

@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."                      # carpeta del proyecto
 
 # --- Parámetros (se pueden sobrescribir con variables de entorno) ------------
 NPROCS=${NPROCS:-"1 2 3 4 6 8 12"}           # secuencia de nº de procesos
-CELLS=${CELLS:-"192 16 16"}                  # malla fija (192 divisible por todos los p)
+CELLS=${CELLS:-"144 12 12"}                  # malla fija (144 divisible por todos los p); 540k DOFs, ~14 GB con p=1
 ORDER=${ORDER:-2}
 NULLSPACE=${NULLSPACE:-1}                    # 1 = pasar modos de sólido rígido a GAMG
 MPIEXEC=${MPIEXEC:-./mpiexecjl}              # en el clúster: mpiexec, srun, ...
@@ -63,7 +63,7 @@ for p in $NPROCS; do
   echo -n "p = $p ... "
   start=$(date +%s)
   # shellcheck disable=SC2086  # BIND se separa en palabras a propósito
-  if $MPIEXEC -n "$p" $BIND --project=. julia scripts/run.jl \
+  if $MPIEXEC -n "$p" $BIND --project=. julia -t 1 scripts/run.jl \
        --cells $CELLS --order "$ORDER" --parts "$p" 1 1 \
        --csv "$CSV" "${EXTRA[@]}" \
        > "$OUT/logs/np$p.log" 2>&1; then

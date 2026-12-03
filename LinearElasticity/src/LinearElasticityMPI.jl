@@ -33,7 +33,10 @@ const DEFAULTS = (
   E = 210.0e3, ν = 0.3,            # acero
   q = 1.0,                         # tracción en la punta [MPa], dirección -z
   solver = :petsc,                 # :petsc (CG + GAMG) o :julia (directo, gather en rank 0)
-  petsc_options = "-ksp_type cg -pc_type gamg -ksp_rtol 1.0e-10 -ksp_converged_reason",
+  # aggressive_coarsening 0: no elevar al cuadrado el grafo en el primer nivel de GAMG;
+  # con elementos Q2 3D ese grafo es enorme (más del doble de memoria en el setup)
+  petsc_options = "-ksp_type cg -pc_type gamg -pc_gamg_aggressive_coarsening 0 " *
+                  "-ksp_rtol 1.0e-10 -ksp_converged_reason",
   nullspace = false,               # pasar los 6 modos de sólido rígido a GAMG
   output = joinpath(@__DIR__, "..", "results"),
   csv = nothing,                   # ruta de un CSV al que añadir una fila de tiempos
