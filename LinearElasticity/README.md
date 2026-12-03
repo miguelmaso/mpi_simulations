@@ -42,7 +42,9 @@ el mismo con el que está compilado PETSc_jll), así que no hace falta MPI del s
 ```
 
 Opciones: `--cells nx ny nz`, `--parts px py pz` (por defecto `(nprocs,1,1)`),
-`--order k`, `--solver petsc|julia`, `--no-vtk`. Ejemplo:
+`--order k`, `--solver petsc|julia`, `--nullspace` (modos de sólido rígido para GAMG),
+`--csv fichero` (añadir una fila de tiempos). Antes de la ejecución medida, `run.jl`
+resuelve un problema diminuto para que la compilación JIT no entre en los tiempos. Ejemplo:
 
 ```bash
 ./mpiexecjl -n 4 --project=. julia scripts/run.jl --order 2 --cells 80 8 8 --parts 2 2 1
@@ -67,6 +69,17 @@ La solución con 1 proceso (solver directo) y 4 procesos (PETSc, partición 2×2
 coincide hasta ~1e-10. Los tiempos que imprime `PTimer` están dominados por la
 compilación JIT de Julia en estas mallas pequeñas.
 
+## Escalabilidad fuerte
+
+```bash
+scripts/strong_scaling.sh
+```
+
+Lanza la malla Q2 de 192×16×16 (≈1.26M DOFs) con p = 1, 2, 3, 4, 6, 8, 12 y deja en
+`results/scaling/strong_<fecha>/` el CSV de tiempos, los logs y un resumen con speedup y
+eficiencia (`scripts/summarize_scaling.jl`). Los parámetros se cambian con variables de
+entorno, por ejemplo `NPROCS="1 2 4" CELLS="96 8 8" scripts/strong_scaling.sh`.
+
 ## Hacia el servidor de cálculo
 
 En un clúster conviene usar el MPI del sistema (el de la red de interconexión):
@@ -86,7 +99,5 @@ srun -n 64 julia --project=. scripts/run.jl --cells 200 20 20 --parts 4 4 4
 
 ## Siguientes pasos posibles
 
-- Añadir al solver GAMG los modos de sólido rígido (near-null space): ahora CG+GAMG
-  necesita ~100–350 iteraciones.
 - Mallas no estructuradas distribuidas (GridapGmsh + particionado).
 - Sustituir el modelo constitutivo por los de HyperFEM (no lineal, Newton distribuido).
