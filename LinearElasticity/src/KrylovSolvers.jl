@@ -4,15 +4,18 @@
 # cuya versión es solo serie: near_nullspace, _rigid_modes, _orthonormal,
 # _set_nullspace!, _set_blocksize!. Este fichero es la versión distribuida.
 
-"Modos de sólido rígido de un campo vectorial de `nc` componentes en `dim` dimensiones, como funciones de x."
-function _rigid_modes(nc::Int, dim::Int)
+"""
+Modos de sólido rígido de un campo vectorial de `nc` componentes en `dim` dimensiones, como funciones
+de x; las rotaciones son alrededor de `xc`.
+"""
+function _rigid_modes(nc::Int, dim::Int, xc=zero(VectorValue{dim,Float64}))
   e(c) = VectorValue(ntuple(i -> i == c ? 1.0 : 0.0, nc))
   modes = Any[x -> e(c) for c in 1:nc]                     # traslaciones
   if nc == dim == 2
-    push!(modes, x -> VectorValue(-x[2], x[1]))             # rotación
+    push!(modes, x -> (y = x - xc; VectorValue(-y[2], y[1])))   # rotación
   elseif nc == dim == 3
     for (a, b) in ((1, 2), (1, 3), (2, 3))                  # rotaciones en los planos a–b
-      push!(modes, x -> x[a] * e(b) - x[b] * e(a))
+      push!(modes, x -> (y = x - xc; y[a] * e(b) - y[b] * e(a)))
     end
   end
   modes
@@ -25,8 +28,23 @@ Near-null space de la matriz ensamblada sobre el espacio (distribuido) `U`: los 
 rígido interpolados en `U`, restringidos a los DOFs libres y ortonormalizados. Las componentes
 con condición de Dirichlet quedan fuera de los vectores, así que vale para cualquier condición de
 contorno (nodos completos o máscaras por componente) y cualquier numeración de DOFs.
+
+Las rotaciones se centran en el centroide de los nodos libres: así ya son casi ortogonales a
+las traslaciones y la ortonormalización no cancela cifras.
 """
-near_nullspace(U; nc=3, dim=3) = _orthonormal([get_free_dof_values(interpolate(f, U)) for f in _rigid_modes(nc, dim)])
+function near_nullspace(U; nc=3, dim=3)
+  interp(f) = get_free_dof_values(interpolate(f, U))
+  T = [interp(f) for f in _rigid_modes(nc, dim)[1:nc]]    # traslaciones
+  xc = nc == dim ? _centroid(T, interp(identity)) : zero(VectorValue{dim,Float64})
+  _orthonormal([T; [interp(f) for f in _rigid_modes(nc, dim, xc)[nc+1:end]]])
+end
+
+"""
+Centroide de los nodos libres: media de la coordenada c sobre los DOFs libres de la componente c,
+`(tc · X) / (tc · tc)` con `tc` la traslación en c y `X` las coordenadas nodales. No depende de la
+numeración de los DOFs.
+"""
+_centroid(T, X) = VectorValue(ntuple(c -> dot(T[c], X) / dot(T[c], T[c]), length(T)))
 
 """
 Base ortonormal de los vectores `B` (Gram–Schmidt modificado con productos escalares distribuidos),
