@@ -132,24 +132,8 @@ y de `-log_view` como texto.
 
 ## 3. Gráficos necesarios, por pregunta
 
-Todos se generan **desde la tabla común de ejecuciones** con filtros, no desde la carpeta de un
-barrido.
-
-| Pregunta | Gráfico | Fase del plan |
-|---|---|---|
-| ¿Escala y qué fase falla? | Tiempo por fase frente a p (log-log, recta 1/p), barras apiladas, eficiencia por fase **y de tiempo por iteración**, iteraciones frente a p en un panel propio, zonas P/E sombreadas | A–B |
-| ¿Escala en débil? | Tiempo por fase e iteraciones frente a p con GDL por rank fijos | B |
-| ¿Importa la partición? | Fracción de interfaz y desequilibrio frente a tiempo de ensamblado y solve (dispersión, un punto por partición) | B |
-| ¿En qué se va la memoria? | Barras apiladas **bytes/GDL por fase** (modelo, espacios, ensamblado, PETSc, AMG, solve) para Q1/Q2/Q3, con línea horizontal en 15 kB/GDL | A–C |
-| ¿Cuánto cuesta paralelizar en memoria? | Memoria total y máx por rank frente a p, normalizada a p = 1 | A–B |
-| ¿Hasta qué tamaño cabe? | Pico de memoria frente a ndofs (log-log) por orden, con líneas de capacidad: portátil 60 GB, nodo 512 GB, clúster 1,5 TB | B–C |
-| ¿Está limitado por memoria? | Curva STREAM GB/s frente a p (máquina) superpuesta al ancho de banda efectivo del solve frente a p | A |
-| ¿Dónde está cada kernel frente al techo? | **Roofline**: Gflop/s frente a intensidad aritmética para `MatMult` Q1/Q2/Q3 y matrix-free | C–D |
-| ¿Qué discretización es más eficiente? | **Error frente a GDL** (clásico), **error frente a memoria pico**, **error frente a tiempo** (núcleo·s): una curva por orden y por nivel de distorsión, con el frente de Pareto marcado | C |
-| ¿Qué necesito para un error dado? | Barras: memoria y tiempo necesarios para alcanzar err = 1e-2, 1e-3, 1e-4, por orden (interpolando las curvas anteriores). Es el gráfico que decide | C |
-| ¿El solver es robusto? | Historia del residuo por configuración; iteraciones frente a ndofs (independencia de h) y frente al orden; complejidad de operador frente al orden; cociente setup/solve | C |
-| ¿Compensan los hilos? | Tiempo y memoria frente a combinación ranks × hilos, con núcleos totales fijos | D |
-| ¿Varios nodos merecen la pena? | Misma ejecución en 1, 2 y 3 nodos: tiempo por fase y fracción de tiempo en comunicación (de `-log_view`) | Clúster |
+Movido al [README del repositorio](../README.md#pregunta--gráfico). Los gráficos salen siempre del
+índice de ejecuciones, con filtros.
 
 ---
 
@@ -166,51 +150,12 @@ barrido.
   aunque para medir no hacen falta.
 - **Metadatos en texto libre** (`info.txt`, logs): legibles, pero no se pueden consultar.
 
-### Propuesta: registro por ejecución + índice consultable
+### Estructura y flujo
 
-Principio: **el nombre de carpeta no significa nada; el significado está en los metadatos, y se
-consulta en lugar de navegar.**
-
-```
-mpi_simulations/
-├── PLAN.md
-├── docs/                         # notas, informes de cada fase (con las figuras que citan)
-├── packages/
-│   └── HyperFEMParallel/         # el paquete futuro (nombre por decidir)
-│       └── src/Runs/             #   registro de ejecuciones, medidores de tiempo y memoria
-├── cases/                        # un problema = una carpeta con su Project.toml
-│   └── LinearElasticity/
-│       ├── src/                  #   formulación, solver (lo actual)
-│       └── run.jl                #   punto de entrada: params → registro
-├── studies/                      # definiciones de estudios (en git): qué se barre y por qué
-│   ├── strong_q2_beam.toml       #   parámetros fijos + barridos + hipótesis
-│   └── memory_error_mms.toml
-├── tools/                        # lanzador de estudios, STREAM, ping-pong MPI, collect, plots
-└── data/                         # fuera de git (en el clúster, en GlusterFS o en disco local)
-    ├── runs/
-    │   └── 20261203-134458-a3f9/ # run_id = fecha + sufijo aleatorio; sin significado
-    │       ├── run.toml          #   parámetros + entorno (A, B)
-    │       ├── metrics.toml      #   resultados agregados (C–H)
-    │       ├── ranks.csv         #   métricas por rank
-    │       ├── residuals.csv
-    │       ├── petsc_log.txt     #   -log_view, -ksp_view
-    │       ├── stdout.log
-    │       └── fields/           #   VTK solo si se pide (--output)
-    ├── machines/                 # registros de STREAM, red, topología por máquina
-    └── index/runs.csv            # índice derivado: una fila por ejecución (se regenera)
-```
-
-Flujo:
-1. **Estudio:** un TOML declara los parámetros fijos, los que se barren y la hipótesis. El lanzador
-   (`tools/sweep.jl`) genera una ejecución por combinación y le pone `study = "strong_q2_beam"`.
-2. **Ejecución:** `run.jl` recibe los parámetros, ejecuta y escribe *su* carpeta `data/runs/<run_id>/`.
-   Solo escribe el rank 0, con las métricas por rank reunidas por MPI. Nunca escribe fuera de su
-   carpeta.
-3. **Índice:** `collect` recorre `data/runs/*/` y construye una tabla (CSV; más adelante Arrow o DuckDB si hace falta) con
-   una fila por ejecución y las columnas aplanadas. Un campo nuevo es una columna más; las
-   ejecuciones antiguas quedan con `missing`, no rompen nada.
-4. **Análisis:** los gráficos son funciones de esa tabla con filtros (`study == ...`,
-   `order in (2,3)`, `host == ...`) y se guardan junto al informe que los cita.
+Principio: **el nombre de carpeta no significa nada; el significado está en los metadatos y se
+consulta en lugar de navegar.** La estructura de carpetas y el flujo (estudio → ejecución → índice →
+análisis) están en el [README del repositorio](../README.md#estructura). Todo `data/` queda fuera de
+git; el `Manifest.toml` se copia dentro de cada registro.
 
 ### ¿Gestor de simulaciones o "base de datos común"?
 Las dos cosas a la vez, pero ligeras:
@@ -227,12 +172,6 @@ Las dos cosas a la vez, pero ligeras:
 - **Sin gestor de colas:** el clúster no tiene SLURM. El lanzador de estudios hace ese papel en
   versión mínima: secuencial, salta las ejecuciones ya hechas (mismo hash de parámetros y commit) y
   registra los fallos.
-
-### Qué va a git y qué no
-| En git | Fuera de git |
-|---|---|
-| Código, `studies/*.toml`, `docs/` con las figuras citadas en informes | `data/` completo (runs, índice, VTK) |
-| `Project.toml` | `Manifest.toml` se guarda **dentro de cada registro** (hash + copia), no en el repo |
 
 ### Migración desde lo actual
 1. ~~Convertir los 4 barridos existentes a registros (`run.toml` + `metrics.toml`, con los campos que
@@ -268,3 +207,11 @@ fuerte se lanzan con `STUDY=<nombre> scripts/strong_scaling.sh` y el informe sal
 (`scripts/scaling_report.jl`). Los 4 barridos del 3-dic se han borrado sin migrar porque les
 faltaba información relevante. Primera observación: cada rank parte de ~1,4 GB de base (Julia +
 paquetes), y en el clúster eso son ~80 GB por nodo con 60 ranks.
+
+Paso 3 (4-dic-2026): cada registro guarda `ksp_view.txt`, `petsc_log.txt` y `residuals.csv`
+(`LinearElasticity/src/PetscDiagnostics.jl`). La ejecución medida va en una etapa propia del log
+de PETSc ("measured"), separada del calentamiento. En `metrics.toml` quedan `solver.pc` (niveles,
+filas y nnz por nivel, complejidad de malla y de operador), `memory.petsc_matrices_bytes` y
+`petsc.<evento>` (tiempo, cociente máx/mín, flops, mensajes, longitud media y Mflop/s) para los
+eventos del solve y del setup de GAMG. La columna de reducciones sale a 0 en esta versión de PETSc.
+El desequilibrio de sincronización se ve mejor en `time_ratio` de `VecTDot`/`VecNorm`.

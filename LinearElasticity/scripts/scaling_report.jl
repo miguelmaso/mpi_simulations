@@ -35,6 +35,7 @@ T = Dict(k => col("time.$k.max") for (k, _) in phases)
 total = col("time.total")
 its = col("solver.iterations")
 tit = col("solver.t_per_iteration")
+copx = col("solver.pc.operator_complexity")
 hwm = col("memory.hwm.sum") ./ 2^30
 base = col("memory.rss.start.sum") ./ 2^30
 p0 = ps[1]
@@ -47,17 +48,18 @@ title = @sprintf("%s · %s · orden %s · %s celdas · %d GDL", study, sweep, r1
                  fmtvec(r1["params.cells"]), ndofs)
 io = IOBuffer()
 println(io, title)
-println(io, @sprintf("%4s %5s │ %8s %8s %8s %8s │ %6s %6s %6s %6s %6s │ %8s %8s │ %s",
-  "p", "iters", "ensamb", "setup", "solve", "total", "E_ens", "E_set", "E_sol", "E_it", "E_tot",
+println(io, @sprintf("%4s %5s %5s │ %8s %8s %8s %8s │ %6s %6s %6s %6s %6s │ %8s %8s │ %s",
+  "p", "iters", "C_op", "ensamb", "setup", "solve", "total", "E_ens", "E_set", "E_sol", "E_it", "E_tot",
   "pico GiB", "kB/GDL", "núcleos"))
-println(io, "─"^118)
+println(io, "─"^124)
 for i in eachindex(ps)
-  println(io, @sprintf("%4d %5d │ %8.3f %8.3f %8.3f %8.3f │ %6.2f %6.2f %6.2f %6.2f %6.2f │ %8.2f %8.1f │ %s",
-    ps[i], its[i], T["assembly"][i], T["solver_setup"][i], T["solve"][i], total[i],
+  println(io, @sprintf("%4d %5d %5.2f │ %8.3f %8.3f %8.3f %8.3f │ %6.2f %6.2f %6.2f %6.2f %6.2f │ %8.2f %8.1f │ %s",
+    ps[i], its[i], copx[i], T["assembly"][i], T["solver_setup"][i], T["solve"][i], total[i],
     eff(T["assembly"])[i], eff(T["solver_setup"])[i], eff(T["solve"])[i], eff(tit)[i], eff(total)[i],
     hwm[i], col("memory.bytes_per_dof")[i] / 1e3, cores[i]))
 end
 println(io, "\nTiempos en s (máximo entre ranks). E = eficiencia respecto a p = $p0; E_it = del tiempo por iteración.")
+println(io, "C_op = complejidad de operador de GAMG (Σ nnz de todos los niveles / nnz del nivel fino).")
 println(io, "Pico = suma entre ranks de VmHWM; incluye la base de Julia + paquetes (≈ $(round(base[1] / p0; digits=2)) GiB por rank).")
 report = String(take!(io))
 print(report)

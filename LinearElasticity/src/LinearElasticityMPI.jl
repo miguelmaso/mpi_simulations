@@ -29,6 +29,7 @@ using .Runs
 export main, main_mpi, warmup_mpi, main_debug
 
 include("KrylovSolvers.jl")
+include("PetscDiagnostics.jl")
 
 # ---------------------------------------------------------------------------
 # Parámetros por defecto (unidades: mm, N, MPa)
@@ -121,7 +122,7 @@ function main(ranks, parts; kwargs...)
   mstats = matrix_stats(get_matrix(op))
 
   # --- Resolución (setup del solver y solve por separado) ---------------
-  uh, solver_info = solve_problem(op, U, p, start!, stop!)
+  uh, solver_info = solve_problem(op, U, p, start!, stop!, rundir)
   iterations = solver_info.iterations
 
   # --- Post-proceso -----------------------------------------------------
@@ -199,7 +200,7 @@ function main(ranks, parts; kwargs...)
       "code" => Dict("git_commit" => commit, "git_dirty" => dirty),
     )
     hwm = cols["hwm"]
-    metrics = Dict(
+    metrics = Dict{String,Any}(
       "problem" => Dict("ndofs" => ndofs, "ncells" => prod(p.cells),
                         "nnz" => sum(cols["nnz_owned"]), "nnz_storage" => sum(cols["nnz_storage"]),
                         "nnz_per_row" => sum(cols["nnz_owned"]) / ndofs),
@@ -217,7 +218,7 @@ function main(ranks, parts; kwargs...)
         "bytes_per_dof_above_start" => (sum(hwm) - sum(cols["rss_start"])) / ndofs,
         # CSC de Julia con índices Int64: 8 B valor + 8 B fila por nnz + punteros de columna
         "matrix_julia_bytes" => 16 * sum(cols["nnz_storage"]) + 8 * (ndofs + length(g))),
-      "solver" => Dict("iterations" => iterations,
+      "solver" => Dict{String,Any}("iterations" => iterations,
                        "converged_reason" => solver_info.converged_reason,
                        "residual_norm" => solver_info.residual_norm,
                        "t_per_iteration" => iterations > 0 ? stats["solve"].max / iterations : 0.0),
@@ -226,6 +227,22 @@ function main(ranks, parts; kwargs...)
                          "qoi_rel_err" => qoi_err),
       "cpu" => Dict("summary" => cores, "n_core_types" => length(unique(zip(cols["core_type"], cols["max_mhz"])))),
     )
+    if p.solver === :petsc                   # salidas de PetscDiagnostics.jl → métricas
+      f_ksp, f_log = joinpath(rundir, "ksp_view.txt"), joinpath(rundir, "petsc_log.txt")
+      if isfile(f_ksp)
+        pc = parse_ksp_view(read(f_ksp, String))
+        metrics["solver"]["pc"] = pc
+        # AIJ de PETSc (PetscInt de 8 B): 8 B valor + 8 B columna por nnz + punteros de fila,
+        # sumando todos los niveles de la jerarquía (el fino es la copia de la matriz de Julia)
+        if haskey(pc, "level_nnz")
+          metrics["memory"]["petsc_matrices_bytes"] = 16 * sum(pc["level_nnz"]) + 8 * sum(pc["level_rows"])
+        end
+      end
+      isfile(f_log) && (metrics["petsc"] = parse_log_view(read(f_log, String)))
+      res = solver_info.residuals
+      Runs.write_csv(joinpath(rundir, "residuals.csv"),
+                     Dict("iteration" => collect(0:length(res)-1), "residual" => res); first=["iteration"])
+    end
     write_run(rundir; run, metrics, ranks=cols,
               manifest=joinpath(@__DIR__, "..", "Manifest.toml"), diff)
     println("Registro            : ", rundir)
@@ -253,13 +270,18 @@ end
 # ---------------------------------------------------------------------------
 # Resolución del sistema lineal
 # ---------------------------------------------------------------------------
-function solve_problem(op, U, p, start!, stop!)
+function solve_problem(op, U, p, start!, stop!, rundir)
   A = get_matrix(op)
   b = get_vector(op)
   if p.solver === :petsc
     # PETSc se inicializa una sola vez por proceso (no admite reinicializarse) y
     # se finaliza automáticamente al salir de Julia.
-    GridapPETSc.Initialized() || GridapPETSc.Init(args=split(p.petsc_options))
+    if !GridapPETSc.Initialized()
+      GridapPETSc.Init(args=split(p.petsc_options))
+      petsc_log_begin()                    # eventos de PETSc para petsc_log.txt
+    end
+    record = rundir !== nothing
+    record && petsc_stage_push()           # la ejecución medida, en su propia etapa del log
 
     # setup: conversión de la matriz a PETSc + construcción de la jerarquía GAMG
     start!()
@@ -274,7 +296,13 @@ function solve_problem(op, U, p, start!, stop!)
     solve!(x, ns, b)
     stop!("solve")
 
+    record && petsc_stage_pop()
     info = ksp_info(ns.ksp[])
+    if record                              # colectivas; solo escribe el rank 0
+      mkpath(rundir)
+      write_ksp_view(ns.ksp[], joinpath(rundir, "ksp_view.txt"))
+      write_log_view(joinpath(rundir, "petsc_log.txt"))
+    end
     uh = FEFunction(U, x)
     GridapPETSc.Finalize(ns)               # libera el KSP y la matriz PETSc
     return uh, info
@@ -282,7 +310,7 @@ function solve_problem(op, U, p, start!, stop!)
     start!()
     uh = solve(op)
     stop!("solve")
-    return uh, (; iterations=0, converged_reason=0, residual_norm=0.0)
+    return uh, (; iterations=0, converged_reason=0, residual_norm=0.0, residuals=Float64[])
   else
     error("solver desconocido: $(p.solver)")
   end
@@ -300,7 +328,8 @@ function ksp_info(ksp)
   reason = Ref{Cint}()
   fptr = dlsym(GridapPETSc.libpetsc_handle[], :KSPGetConvergedReason)
   @check_error_code ccall(fptr, PETSC.PetscErrorCode, (PETSC.KSP, Ptr{Cint}), ksp, reason)
-  (; iterations=Int(its[]), converged_reason=Int(reason[]), residual_norm=Float64(rnorm[]))
+  (; iterations=Int(its[]), converged_reason=Int(reason[]), residual_norm=Float64(rnorm[]),
+     residuals=get_residual_history(ksp))
 end
 
 """
@@ -313,6 +342,7 @@ function ksp_setup(ksp, bs, N)
   @check_error_code PETSC.KSPGetOperators(ksp[], Amat, Pmat)
   _set_blocksize!(Pmat[], bs)
   N === nothing || _set_nullspace!(Pmat[], N)
+  set_residual_history(ksp[])
   @check_error_code PETSC.KSPSetFromOptions(ksp[])
 end
 
