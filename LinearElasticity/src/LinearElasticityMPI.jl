@@ -18,10 +18,12 @@ using PartitionedArrays
 using GridapPETSc
 using GridapPETSc: PETSC, @check_error_code
 using MPI
-using Dates: now
 using LinearAlgebra: dot, norm
+using Dates: now
 
 export main, main_mpi, warmup_mpi, main_debug
+
+include("KrylovSolvers.jl")
 
 # ---------------------------------------------------------------------------
 # Parámetros por defecto (unidades: mm, N, MPa)
@@ -38,6 +40,7 @@ const DEFAULTS = (
   petsc_options = "-ksp_type cg -pc_type gamg -pc_gamg_aggressive_coarsening 0 " *
                   "-ksp_rtol 1.0e-10 -ksp_converged_reason",
   nullspace = false,               # pasar los 6 modos de sólido rígido a GAMG
+  blocksize = 3,                   # 3: nodos completos (modos vía coordenadas); 1: caso general
   output = joinpath(@__DIR__, "..", "results"),
   csv = nothing,                   # ruta de un CSV al que añadir una fila de tiempos
 )
@@ -46,7 +49,7 @@ const DEFAULTS = (
 const TAGS_XMIN = [1, 3, 5, 7, 13, 15, 17, 19, 25]
 const TAGS_XMAX = [2, 4, 6, 8, 14, 16, 18, 20, 26]
 
-const CSV_HEADER = "timestamp,nprocs,px,py,pz,nx,ny,nz,order,ndofs,solver,nullspace," *
+const CSV_HEADER = "timestamp,nprocs,px,py,pz,nx,ny,nz,order,ndofs,solver,nullspace,blocksize," *
                    "t_model,t_fe_spaces,t_assembly,t_solver_setup,t_solve,t_postprocess,t_total," *
                    "iterations,delta_fem"
 
@@ -128,7 +131,7 @@ function main(ranks, parts; kwargs...)
     println("Procesos MPI        : ", length(ranks), "  partición ", parts)
     println("Elementos           : ", p.cells, "  (orden ", p.order, ")")
     println("Grados de libertad  : ", ndofs)
-    println("Solver              : ", p.solver, p.nullspace ? " + near-null space" : "")
+    println("Solver              : ", p.solver, p.nullspace ? " + near-null space" : "", ", block size ", p.blocksize)
     println("Iteraciones         : ", iterations)
     println("Flecha punta (FEM)  : ", δ_fem)
     println("Flecha Timoshenko   : ", δ_tim, "   (E-B: ", δ_eb, ")")
@@ -149,7 +152,7 @@ function write_csv_row(p, nprocs, parts, ndofs, times, t_total, iterations, δ_f
   open(p.csv, "a") do io
     new && println(io, CSV_HEADER)
     fields = Any[now(), nprocs, parts..., p.cells..., p.order, ndofs, p.solver,
-                 p.nullspace, times..., t_total, iterations, δ_fem]
+                 p.nullspace, p.blocksize, times..., t_total, iterations, δ_fem]
     println(io, join(string.(fields), ","))
   end
 end
@@ -167,8 +170,8 @@ function solve_problem(op, U, p, t)
 
     # setup: conversión de la matriz a PETSc + construcción de la jerarquía GAMG
     tic!(t; barrier=true)
-    nullspace_vecs = p.nullspace ? rigid_body_modes(U, A) : nothing
-    ls = PETScLinearSolver(ksp -> ksp_setup(ksp, nullspace_vecs))
+    N = p.nullspace ? petsc_nullspace(U, A, p.blocksize) : nothing
+    ls = PETScLinearSolver(ksp -> ksp_setup(ksp, p.blocksize, N))
     ns = numerical_setup(symbolic_setup(ls, A), A)
     toc!(t, "solver_setup")
 
@@ -194,56 +197,16 @@ function solve_problem(op, U, p, t)
 end
 
 """
-Callback que GridapPETSc ejecuta tras `KSPSetOperators` y antes de `KSPSetUp`.
-Si se dan vectores, se registran como near-null space de la matriz: GAMG los
-usa para construir los espacios gruesos.
+Callback que GridapPETSc ejecuta tras `KSPSetOperators` y antes de `KSPSetUp`:
+block size y near-null space (ver KrylovSolvers.jl) y opciones de la línea de comandos.
 """
-function ksp_setup(ksp, nullspace_vecs)
-  if nullspace_vecs !== nothing
-    Amat = Ref{PETSC.Mat}()
-    Pmat = Ref{PETSC.Mat}()
-    @check_error_code PETSC.KSPGetOperators(ksp[], Amat, Pmat)
-    vecs = [v.vec[] for v in nullspace_vecs]
-    comm = nullspace_vecs[1].comm
-    nsp = Ref{PETSC.MatNullSpace}()
-    @check_error_code PETSC.MatNullSpaceCreate(comm, PETSC.PETSC_FALSE, length(vecs), vecs, nsp)
-    @check_error_code PETSC.MatSetNearNullSpace(Pmat[], nsp[])
-    @check_error_code PETSC.MatNullSpaceDestroy(nsp)  # la matriz guarda su propia referencia
-  end
+function ksp_setup(ksp, bs, N)
+  Amat = Ref{PETSC.Mat}()
+  Pmat = Ref{PETSC.Mat}()
+  @check_error_code PETSC.KSPGetOperators(ksp[], Amat, Pmat)
+  _set_blocksize!(Pmat[], bs)
+  N === nothing || _set_nullspace!(Pmat[], N)
   @check_error_code PETSC.KSPSetFromOptions(ksp[])
-end
-
-"""
-    rigid_body_modes(U, A)
-
-Los 6 modos de sólido rígido en 3D (3 traslaciones + 3 rotaciones),
-interpolados en el espacio FE, restringidos a los DOFs libres y
-ortonormalizados (PETSc exige una base ortonormal).
-"""
-function rigid_body_modes(U, A)
-  xc = VectorValue(5.0, 0.5, 0.5)  # centrar las rotaciones mejora el condicionamiento
-  funs = [
-    x -> VectorValue(1.0, 0.0, 0.0),
-    x -> VectorValue(0.0, 1.0, 0.0),
-    x -> VectorValue(0.0, 0.0, 1.0),
-    x -> (y = x - xc; VectorValue(-y[2], y[1], 0.0)),   # rotación alrededor de z
-    x -> (y = x - xc; VectorValue(-y[3], 0.0, y[1])),   # rotación alrededor de y
-    x -> (y = x - xc; VectorValue(0.0, -y[3], y[2])),   # rotación alrededor de x
-  ]
-  cols = partition(axes(A, 2))
-  modes = map(funs) do f
-    v = pzeros(cols)
-    copy!(v, get_free_dof_values(interpolate(f, U)))
-    v
-  end
-  # Gram–Schmidt modificado con productos escalares distribuidos
-  for i in eachindex(modes)
-    for j in 1:i-1
-      modes[i] .-= dot(modes[j], modes[i]) .* modes[j]
-    end
-    modes[i] ./= norm(modes[i])
-  end
-  return [convert(PETScVector, m) for m in modes]
 end
 
 # ---------------------------------------------------------------------------

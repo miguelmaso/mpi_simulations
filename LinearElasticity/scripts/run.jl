@@ -11,6 +11,7 @@
 #   --order k            orden de los elementos
 #   --solver petsc|julia
 #   --nullspace          pasar los modos de sólido rígido a GAMG
+#   --blocksize 3|1      3: nodos completos (por defecto); 1: caso general
 #   --csv fichero        añadir una fila con los tiempos a este CSV
 include(joinpath(@__DIR__, "..", "src", "LinearElasticityMPI.jl"))
 using .LinearElasticityMPI
@@ -30,6 +31,8 @@ function parse_args(args)
       kw[:solver] = Symbol(args[i+1]); i += 2
     elseif a == "--nullspace"
       kw[:nullspace] = true; i += 1
+    elseif a == "--blocksize"
+      kw[:blocksize] = parse(Int, args[i+1]); i += 2
     elseif a == "--csv"
       kw[:csv] = args[i+1]; i += 2
     else
