@@ -14,17 +14,24 @@ mpi_simulations/
 ├── PLAN.md
 ├── docs/                         # notas, informes de cada fase (con las figuras que citan)
 ├── packages/
-│   └── HyperFEMParallel/         # el paquete futuro (nombre por decidir)
-│       └── src/Runs/             #   registro de ejecuciones, medidores de tiempo y memoria
+│   └── HyperFEMDistributed/      # código que importan los casos (paquete, extensiones: por decidir)
+│       └── src/
+│           ├── Runs.jl           #   registro de ejecuciones e índice
+│           ├── KrylovSolvers.jl  #   near-null space y block size para GAMG
+│           └── PetscDiagnostics.jl  # ksp_view, log de PETSc, residuos
 ├── cases/                        # un problema = una carpeta con su Project.toml
 │   └── LinearElasticity/
-│       ├── src/                  #   formulación, solver (lo actual)
-│       └── run.jl                #   punto de entrada: params → registro
+│       ├── src/                  #   formulación, solver
+│       ├── run.jl                #   punto de entrada: params → registro
+│       └── debug.jl              #   sin MPI (PartitionedArrays en modo debug)
 ├── studies/                      # definiciones de estudios (en git): qué se barre y por qué
-│   ├── strong_q2_beam.toml       #   parámetros fijos + barridos + hipótesis
-│   └── memory_error_mms.toml
-├── tools/                        # lanzador de estudios, STREAM, ping-pong MPI, collect, plots
-└── data/                         # fuera de git (en el clúster, en GlusterFS o en disco local)
+│   └── strong_q2_beam.toml       #   parámetros fijos + barridos + hipótesis
+├── tools/                        # programas que no son de un caso; entorno propio (Plots)
+│   ├── sweep.jl                  #   lanzador de estudios
+│   ├── scaling_report.jl         #   tabla y figura de escalado desde el índice
+│   ├── collect_runs.jl           #   regenera el índice
+│   └── mpiexecjl                 #   lanzador de MPI.jl (fuera de git)
+└── data/                         # fuera de git; $MPISIM_DATA para cambiarla (disco local en el clúster)
     ├── runs/
     │   └── 20261203-134458-a3f9/ # run_id = fecha + sufijo aleatorio; sin significado
     │       ├── run.toml          #   parámetros + entorno
@@ -35,9 +42,31 @@ mpi_simulations/
     │       ├── ksp_view.txt      #   -ksp_view (jerarquía de GAMG)
     │       ├── stdout.log
     │       └── fields/           #   VTK solo si se pide
-    ├── machines/                 # registros de STREAM, red, topología por máquina
-    └── index/runs.csv            # índice derivado: una fila por ejecución (se regenera)
+    ├── machines/                 # registros de STREAM, red, topología por máquina (próximo paso)
+    ├── index/runs.csv            # índice derivado: una fila por ejecución (se regenera)
+    └── figures/
 ```
+
+`packages/` es código que se importa con `using`; `tools/` son programas que se ejecutan.
+
+## Instalación (una vez)
+
+```bash
+julia --project=cases/LinearElasticity -e 'using Pkg; Pkg.instantiate()'
+```
+
+```bash
+julia --project=tools -e 'using Pkg; Pkg.instantiate(); using MPI; MPI.install_mpiexecjl(destdir="tools")'
+```
+
+## Uso
+
+```bash
+julia --project=tools tools/sweep.jl studies/strong_q2_beam.toml
+```
+
+Prueba rápida: añadir `--set nprocs=[1,2] --set cells=[48,6,6] --study prueba`. El informe de un
+estudio ya ejecutado se rehace con `julia --project=tools tools/scaling_report.jl <estudio>`.
 
 ## Flujo
 
@@ -46,7 +75,7 @@ mpi_simulations/
 2. **Ejecución:** `run.jl` recibe los parámetros, ejecuta y escribe *su* carpeta `data/runs/<run_id>/`.
    Solo escribe el rank 0, con las métricas por rank reunidas por MPI. Nunca escribe fuera de su
    carpeta.
-3. **Índice:** `collect` recorre `data/runs/*/` y construye una tabla con una fila por ejecución y
+3. **Índice:** `tools/collect_runs.jl` recorre `data/runs/*/` y construye una tabla con una fila por ejecución y
    las columnas aplanadas. Un campo nuevo es una columna más; las ejecuciones antiguas quedan con
    la celda vacía, no rompen nada.
 4. **Análisis:** los gráficos son funciones de esa tabla con filtros (`study == ...`,

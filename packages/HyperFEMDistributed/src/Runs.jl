@@ -14,9 +14,8 @@ Registro de ejecuciones: cada ejecución escribe su propia carpeta `data/runs/<r
 El nombre de la carpeta no significa nada: el significado está en los ficheros y se consulta
 con el índice (`collect_runs`, `read_index`). Ver docs/medidas_y_datos.md.
 
-Módulo autocontenido (solo stdlib) y sin MPI: el código del caso reúne las métricas por rank y
-llama a `write_run` desde el rank principal. Así los scripts de análisis lo cargan sin Gridap.
-Pensado para pasar tal cual al paquete paralelo cuando exista.
+Submódulo autocontenido (solo stdlib) y sin MPI: el código del caso reúne las métricas por rank
+y llama a `write_run` desde el rank principal.
 """
 module Runs
 
@@ -26,7 +25,7 @@ using SHA: sha1
 using TOML
 
 export new_run_id, default_datadir, run_dir, proc_memory, cpu_info, git_info, aggregate,
-       core_summary, write_run, collect_runs, read_index
+       core_summary, write_run, write_csv, collect_runs, read_index
 
 # ---------------------------------------------------------------------------
 # Identificadores y rutas
@@ -35,8 +34,8 @@ export new_run_id, default_datadir, run_dir, proc_memory, cpu_info, git_info, ag
 "Identificador sin significado: fecha y hora + 4 caracteres aleatorios (`20261204-153012-k3f9`)."
 new_run_id() = format(now(), "yyyymmdd-HHMMSS") * "-" * lowercase(randstring(4))
 
-"Raíz del repositorio (este fichero está en `<repo>/<caso>/src/`)."
-const REPO_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+"Raíz del repositorio (este fichero está en `<repo>/packages/HyperFEMDistributed/src/`)."
+const REPO_ROOT = normpath(joinpath(@__DIR__, "..", "..", ".."))
 
 """
 Carpeta de datos: `\$MPISIM_DATA` si está definida (p. ej. disco local en el clúster) o

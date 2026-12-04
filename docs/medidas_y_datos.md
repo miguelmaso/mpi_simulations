@@ -176,10 +176,10 @@ Las dos cosas a la vez, pero ligeras:
 ### Migración desde lo actual
 1. ~~Convertir los 4 barridos existentes a registros (`run.toml` + `metrics.toml`, con los campos que
    se conocen; el resto queda `missing`) mediante un script de una sola vez. Así no se pierden.~~ Descartado: se borraron.
-2. Mover `LinearElasticity/` a `cases/LinearElasticity/` cuando haya un segundo caso; hasta entonces
-   no hace falta.
-3. Que `strong_scaling.sh` pase a ser un estudio TOML + el lanzador; `summarize_scaling.jl` y
-   `plot_scaling.jl` pasan a leer del índice.
+2. ~~Mover `LinearElasticity/` a `cases/LinearElasticity/` cuando haya un segundo caso.~~ Hecho el
+   4-dic, sin esperar al segundo caso, para fijar la estructura de una vez.
+3. ~~Que `strong_scaling.sh` pase a ser un estudio TOML + el lanzador.~~ Hecho: `tools/sweep.jl` +
+   `studies/*.toml`.
 
 ---
 
@@ -215,3 +215,10 @@ filas y nnz por nivel, complejidad de malla y de operador), `memory.petsc_matric
 `petsc.<evento>` (tiempo, cociente máx/mín, flops, mensajes, longitud media y Mflop/s) para los
 eventos del solve y del setup de GAMG. La columna de reducciones sale a 0 en esta versión de PETSc.
 El desequilibrio de sincronización se ve mejor en `time_ratio` de `VecTDot`/`VecNorm`.
+
+Reorganización (4-dic-2026): la estructura de carpetas es ya la del README del repositorio.
+`Runs.jl`, `KrylovSolvers.jl` y `PetscDiagnostics.jl` (más `matrix_stats`, `ksp_setup` y
+`ksp_info`) están en `packages/HyperFEMDistributed`. El caso vive en `cases/LinearElasticity`.
+`tools/sweep.jl` lanza estudios declarados en `studies/*.toml` y sustituye a `strong_scaling.sh`
+(paso 6 de §5). Cada entorno (caso, tools) usa el paquete vía `[sources]` en su `Project.toml`.
+Las rutas de los párrafos anteriores son las de antes de la reorganización.

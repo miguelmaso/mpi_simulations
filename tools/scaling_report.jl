@@ -1,15 +1,14 @@
 # Informe de escalabilidad fuerte de un estudio, leído del índice de ejecuciones.
 #
-#   julia --project=. scripts/scaling_report.jl <estudio>            # último barrido del estudio
-#   julia --project=. scripts/scaling_report.jl <estudio> <barrido>  # un barrido concreto
-#   julia --project=. scripts/scaling_report.jl <estudio> all        # todos (última ejecución por p)
+#   julia --project=tools tools/scaling_report.jl <estudio>            # último barrido del estudio
+#   julia --project=tools tools/scaling_report.jl <estudio> <barrido>  # un barrido concreto
+#   julia --project=tools tools/scaling_report.jl <estudio> all        # todos (última ejecución por p)
 #
 # Regenera el índice, imprime la tabla y guarda en data/figures/:
 #   <estudio>__<barrido>.png   4 paneles: tiempo por fase, eficiencias, iteraciones, memoria
 #   <estudio>__<barrido>.txt   la tabla
 ENV["GKSwstype"] = "100"  # GR sin ventana (también en servidores sin pantalla)
-include(joinpath(@__DIR__, "..", "src", "Runs.jl"))
-using .Runs
+using HyperFEMDistributed.Runs
 using Printf
 using Plots
 default(mswidth=0, lw=2)

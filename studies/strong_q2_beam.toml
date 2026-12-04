@@ -1,0 +1,23 @@
+study = "strong_q2_beam"
+description = "Escalado fuerte de la viga Q2 (540k GDL) con CG + GAMG y near-null space"
+hypothesis = """
+La eficiencia cae a partir de p = 4 porque los ranks pasan a núcleos E (más lentos) y el ancho de
+banda de memoria se satura; las iteraciones de GAMG cambian con la partición."""
+report = "scaling"
+
+[case]
+path = "cases/LinearElasticity"
+script = "run.jl"
+
+[launch]
+mpiexec = "tools/mpiexecjl"
+args = ["-bind-to", "core"]     # sintaxis de MPICH (Hydra)
+threads = 1
+
+[fixed]
+cells = [144, 12, 12]           # 144 divisible por todos los p; ~14 GB de pico con p = 1
+order = 2
+nullspace = true
+
+[sweep]
+nprocs = [1, 2, 3, 4, 6, 8, 12]

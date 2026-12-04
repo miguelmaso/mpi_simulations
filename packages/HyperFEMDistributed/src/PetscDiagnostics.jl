@@ -11,8 +11,15 @@
 
 petsc_fn(name::Symbol) = dlsym(GridapPETSc.libpetsc_handle[], name)
 
-"Activa el registro de eventos de PETSc. Llamar una vez justo después de inicializar PETSc."
-function petsc_log_begin()
+"""
+    petsc_init(options::String)
+
+Inicializa PETSc con `options` (una sola vez por proceso: PETSc no admite reinicializarse y se
+finaliza al salir de Julia) y activa su registro de eventos para `petsc_log.txt`.
+"""
+function petsc_init(options::AbstractString)
+  GridapPETSc.Initialized() && return
+  GridapPETSc.Init(args=split(options))
   @check_error_code ccall(petsc_fn(:PetscLogDefaultBegin), PETSC.PetscErrorCode, ())
 end
 
@@ -137,5 +144,62 @@ function parse_log_view(text; stage="measured",
                      "flop_max" => v[5], "messages" => v[7], "msg_avg_len" => v[8],
                      "reductions" => v[9], "mflops" => v[20])
   end
+  out
+end
+
+# ---------------------------------------------------------------------------
+# Interfaz para los casos
+# ---------------------------------------------------------------------------
+
+"""
+    ksp_info(ksp) -> (iterations, converged_reason, residual_norm, residuals)
+
+Iteraciones, motivo de convergencia (`KSPConvergedReason`: > 0 convergió, < 0 divergió), norma
+del residuo final e historia del residuo (si se pidió con `ksp_setup`).
+"""
+function ksp_info(ksp)
+  its = Ref{PETSC.PetscInt}()
+  @check_error_code PETSC.KSPGetIterationNumber(ksp, its)
+  rnorm = Ref{PETSC.PetscReal}()
+  @check_error_code PETSC.KSPGetResidualNorm(ksp, rnorm)
+  reason = Ref{Cint}()
+  @check_error_code ccall(petsc_fn(:KSPGetConvergedReason), PETSC.PetscErrorCode,
+                          (PETSC.KSP, Ptr{Cint}), ksp, reason)
+  (; iterations=Int(its[]), converged_reason=Int(reason[]), residual_norm=Float64(rnorm[]),
+     residuals=get_residual_history(ksp))
+end
+
+"""
+    write_petsc_diagnostics(ksp, dir)
+
+Escribe `ksp_view.txt` y `petsc_log.txt` en `dir`. Colectiva: la llaman todos los ranks y solo
+escribe el rank 0. Llamar después de `petsc_stage_pop()`.
+"""
+function write_petsc_diagnostics(ksp, dir)
+  mkpath(dir)
+  write_ksp_view(ksp, joinpath(dir, "ksp_view.txt"))
+  write_log_view(joinpath(dir, "petsc_log.txt"))
+end
+
+"""
+    read_petsc_diagnostics(dir; residuals=Float64[]) -> Dict
+
+Lee `ksp_view.txt` y `petsc_log.txt` de `dir` y devuelve las métricas para `metrics.toml`:
+`"pc"` (jerarquía de GAMG), `"petsc"` (eventos) y `"petsc_matrices_bytes"` (memoria estimada de
+todas las matrices de la jerarquía: AIJ con PetscInt de 8 B, 8 B valor + 8 B columna por nnz +
+punteros de fila). Con `residuals`, escribe también `residuals.csv`.
+"""
+function read_petsc_diagnostics(dir; residuals=Float64[])
+  out = Dict{String,Any}()
+  f_ksp, f_log = joinpath(dir, "ksp_view.txt"), joinpath(dir, "petsc_log.txt")
+  if isfile(f_ksp)
+    pc = parse_ksp_view(read(f_ksp, String))
+    out["pc"] = pc
+    haskey(pc, "level_nnz") &&
+      (out["petsc_matrices_bytes"] = 16 * sum(pc["level_nnz"]) + 8 * sum(pc["level_rows"]))
+  end
+  isfile(f_log) && (out["petsc"] = parse_log_view(read(f_log, String)))
+  isempty(residuals) || write_csv(joinpath(dir, "residuals.csv"),
+    Dict("iteration" => collect(0:length(residuals)-1), "residual" => residuals); first=["iteration"])
   out
 end

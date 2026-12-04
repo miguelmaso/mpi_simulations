@@ -115,3 +115,20 @@ Near-null space de `A` en formato PETSc: con `bs = 3`, las coordenadas nodales p
 """
 petsc_nullspace(U, A, bs) =
   bs == 3 ? _petsc_vector(node_coordinates(U), A, 3) : [_petsc_vector(m, A) for m in near_nullspace(U)]
+
+"""
+    ksp_setup(ksp, bs, N)
+
+Callback que GridapPETSc ejecuta tras `KSPSetOperators` y antes de `KSPSetUp`: block size y
+near-null space (`N` de [`petsc_nullspace`](@ref) o `nothing`), historia del residuo y opciones de
+la línea de comandos. Uso: `PETScLinearSolver(ksp -> ksp_setup(ksp, bs, N))`.
+"""
+function ksp_setup(ksp, bs, N)
+  Amat = Ref{PETSC.Mat}()
+  Pmat = Ref{PETSC.Mat}()
+  @check_error_code PETSC.KSPGetOperators(ksp[], Amat, Pmat)
+  _set_blocksize!(Pmat[], bs)
+  N === nothing || _set_nullspace!(Pmat[], N)
+  set_residual_history(ksp[])
+  @check_error_code PETSC.KSPSetFromOptions(ksp[])
+end

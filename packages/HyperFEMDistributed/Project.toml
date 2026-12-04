@@ -1,0 +1,32 @@
+name = "HyperFEMDistributed"
+uuid = "336c282a-f429-4a51-8c6d-27cf880500a5"
+version = "0.1.0"
+authors = ["miguelmaso"]
+
+[deps]
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+Gridap = "56d4f2e9-7ea1-5844-9cf6-b9c51ca7ce8e"
+GridapDistributed = "f9701e48-63b3-45aa-9a63-9bc6c271f355"
+GridapPETSc = "bcdc36c2-0c3e-11ea-095a-c9dadae499f1"
+Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
+PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+
+[compat]
+Dates = "1.11.0"
+Gridap = "0.20.12"
+GridapDistributed = "0.4.18"
+GridapPETSc = "0.5.9"
+Libdl = "1.11.0"
+LinearAlgebra = "1.13.0"
+MPI = "0.20.29"
+PartitionedArrays = "0.3.5"
+Random = "1.11.0"
+SHA = "1.0.0"
+SparseArrays = "1.13.0"
+TOML = "1.0.3"

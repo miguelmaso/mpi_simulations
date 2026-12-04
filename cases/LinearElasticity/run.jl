@@ -1,6 +1,6 @@
 # Uso:
-#   ./mpiexecjl -n 4 --project=. julia -t 1 scripts/run.jl
-#   ./mpiexecjl -n 4 --project=. julia -t 1 scripts/run.jl --cells 80 8 8 --parts 2 2 1 --nullspace
+#   ../../tools/mpiexecjl -n 4 --project=. julia -t 1 run.jl
+#   ../../tools/mpiexecjl -n 4 --project=. julia -t 1 run.jl --cells 80 8 8 --parts 2 2 1 --nullspace
 #
 # -t 1: un solo hilo de Julia, sin el hilo interactivo que Julia ≥ 1.12 crea por
 # defecto. Con ese hilo, PETSc provoca un segmentation fault al cerrar el proceso.
@@ -20,7 +20,7 @@
 #   --sweep id           barrido dentro del estudio
 #   --tag t              etiqueta libre (repetible)
 #   --no-record          no escribir registro
-include(joinpath(@__DIR__, "..", "src", "LinearElasticityMPI.jl"))
+include(joinpath(@__DIR__, "src", "LinearElasticityMPI.jl"))
 using .LinearElasticityMPI
 
 function parse_args(args)

@@ -33,3 +33,6 @@ JuliaLocalPreferences.toml
 
 # Datos de ejecuciones (registros, índice, figuras): fuera de git
 /data/
+# Lanzador de MPI.jl (MPI.install_mpiexecjl) y salidas VTK sueltas de los casos
+/tools/mpiexecjl
+/cases/*/results/
