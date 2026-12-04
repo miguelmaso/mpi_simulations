@@ -19,7 +19,12 @@ using GridapPETSc
 using GridapPETSc: PETSC, @check_error_code
 using MPI
 using LinearAlgebra: dot, norm
+using SparseArrays: SparseMatrixCSC, nnz, rowvals
 using Dates: now
+using Libdl: dlsym
+
+include("Runs.jl")
+using .Runs
 
 export main, main_mpi, warmup_mpi, main_debug
 
@@ -41,17 +46,24 @@ const DEFAULTS = (
                   "-ksp_rtol 1.0e-10 -ksp_converged_reason",
   nullspace = false,               # pasar los 6 modos de sólido rígido a GAMG
   blocksize = 3,                   # 3: nodos completos (modos vía coordenadas); 1: caso general
-  output = joinpath(@__DIR__, "..", "results"),
-  csv = nothing,                   # ruta de un CSV al que añadir una fila de tiempos
+  # --- registro de la ejecución (ver Runs.jl y docs/medidas_y_datos.md) ---
+  record = true,                   # escribir data/runs/<run_id>/
+  run_id = nothing,                # lo da el lanzador o main_mpi; igual en todos los ranks
+  study = "adhoc",                 # estudio al que pertenece (agrupa ejecuciones)
+  sweep = "",                      # barrido concreto dentro del estudio (lo pone el lanzador)
+  tags = String[],
+  datadir = nothing,               # nothing: Runs.default_datadir()
+  vtk = false,                     # escribir los campos en VTK (en <run>/fields/)
+  output = joinpath(@__DIR__, "..", "results"),  # carpeta VTK si record = false
 )
 
 # Etiquetas de CartesianDiscreteModel en 3D (vértices, aristas, cara)
 const TAGS_XMIN = [1, 3, 5, 7, 13, 15, 17, 19, 25]
 const TAGS_XMAX = [2, 4, 6, 8, 14, 16, 18, 20, 26]
 
-const CSV_HEADER = "timestamp,nprocs,px,py,pz,nx,ny,nz,order,ndofs,solver,nullspace,blocksize," *
-                   "t_model,t_fe_spaces,t_assembly,t_solver_setup,t_solve,t_postprocess,t_total," *
-                   "iterations,delta_fem"
+# Parámetros que describen el problema y la discretización (van a run.toml → [params])
+const PARAM_KEYS = (:L, :B, :H, :cells, :order, :E, :ν, :q, :solver, :petsc_options,
+                    :nullspace, :blocksize, :vtk)
 
 """
     main(ranks, parts; kwargs...)
@@ -61,26 +73,36 @@ Resuelve el problema sobre los procesos `ranks`, con la malla repartida en
 """
 function main(ranks, parts; kwargs...)
   p = merge(DEFAULTS, NamedTuple(kwargs))
+  p.record && p.run_id === nothing && error("record = true necesita un run_id común a todos los ranks")
+  datadir = something(p.datadir, default_datadir())
+  rundir = p.record ? run_dir(p.run_id; datadir) : nothing
+
+  # Cada fase: tiempo (PTimer, con barrera) y memoria residente al terminarla, por rank.
+  # La memoria tras "start" es la base: Julia + paquetes cargados, sin problema todavía.
   t = PTimer(ranks)
+  mem = Dict{String,Any}("start" => map(_ -> first(proc_memory()), ranks))
+  phases = String[]
+  start!() = tic!(t; barrier=true)
+  stop!(name) = (toc!(t, name); mem[name] = map(_ -> first(proc_memory()), ranks); push!(phases, name))
 
   # --- Modelo discreto distribuido --------------------------------------
-  tic!(t; barrier=true)
+  start!()
   domain = (0.0, p.L, 0.0, p.B, 0.0, p.H)
   model = CartesianDiscreteModel(ranks, parts, domain, p.cells)
   labels = get_face_labeling(model)
   add_tag_from_tags!(labels, "clamped", TAGS_XMIN)
   add_tag_from_tags!(labels, "tip", TAGS_XMAX)
-  toc!(t, "model")
+  stop!("model")
 
   # --- Espacios FE ------------------------------------------------------
-  tic!(t; barrier=true)
+  start!()
   reffe = ReferenceFE(lagrangian, VectorValue{3,Float64}, p.order)
   V = TestFESpace(model, reffe; conformity=:H1, dirichlet_tags=["clamped"])
   U = TrialFESpace(V, VectorValue(0.0, 0.0, 0.0))
-  toc!(t, "fe_spaces")
+  stop!("fe_spaces")
 
   # --- Formulación débil y ensamblaje -----------------------------------
-  tic!(t; barrier=true)
+  start!()
   λ = p.E * p.ν / ((1 + p.ν) * (1 - 2p.ν))
   μ = p.E / (2 * (1 + p.ν))
   σ(ε) = λ * tr(ε) * one(ε) + 2 * μ * ε
@@ -95,13 +117,15 @@ function main(ranks, parts; kwargs...)
   a(u, v) = ∫(ε(v) ⊙ (σ ∘ ε(u))) * dΩ
   l(v) = ∫(v ⋅ traction) * dΓtip
   op = AffineFEOperator(a, l, U, V)
-  toc!(t, "assembly")
+  stop!("assembly")
+  mstats = matrix_stats(get_matrix(op))
 
   # --- Resolución (setup del solver y solve por separado) ---------------
-  uh, iterations = solve_problem(op, U, p, t)
+  uh, solver_info = solve_problem(op, U, p, start!, stop!)
+  iterations = solver_info.iterations
 
   # --- Post-proceso -----------------------------------------------------
-  tic!(t; barrier=true)
+  start!()
   ez = VectorValue(0.0, 0.0, 1.0)
   area_tip = sum(∫(1.0) * dΓtip)
   δ_fem = -sum(∫(uh ⋅ ez) * dΓtip) / area_tip
@@ -112,55 +136,124 @@ function main(ranks, parts; kwargs...)
   δ_eb = P * p.L^3 / (3 * p.E * I)          # Euler–Bernoulli
   δ_tim = δ_eb + P * p.L / ((5 / 6) * μ * A) # + corrección por cortante
 
-  mkpath(p.output)
-  writevtk(Ω, joinpath(p.output, "beam"),
-    cellfields=["u" => uh, "epsi" => ε(uh), "sigma" => σ ∘ ε(uh)])
-  toc!(t, "postprocess")
+  if p.vtk
+    vtkdir = p.record ? joinpath(rundir, "fields") : p.output
+    mkpath(vtkdir)
+    writevtk(Ω, joinpath(vtkdir, "beam"),
+      cellfields=["u" => uh, "epsi" => ε(uh), "sigma" => σ ∘ ε(uh)])
+  end
+  stop!("postprocess")
 
-  # --- Informe ----------------------------------------------------------
+  # --- Informe y registro -----------------------------------------------
   ndofs = num_free_dofs(U)
   stats = statistics(t)                      # tiempos por sección: (min, max, avg) entre ranks
-  tmax(name) = haskey(stats, name) ? stats[name].max : 0.0
-  sections = ["model", "fe_spaces", "assembly", "solver_setup", "solve", "postprocess"]
-  times = map(tmax, sections)
-  t_total = sum(times)
+  t_total = sum(stats[ph].max for ph in phases)
+  qoi_err = abs(δ_fem - δ_tim) / δ_tim
 
-  print_affinity(ranks)
-  map_main(ranks) do _
+  # Métricas por rank, reunidas en el rank principal como vectores de enteros
+  rank_fields = ["cpu", "n_allowed", "core_type", "max_mhz", "l3_id",
+                 "owned_dofs", "ghost_dofs", "nnz_storage", "nnz_owned", "hwm",
+                 ("rss_" .* ["start"; phases])...]
+  per_rank = map(ranks, mstats, (mem[k] for k in ["start"; phases])...) do _, ms, rss...
+    c = cpu_info()
+    Int[c.cpu, c.n_allowed, c.core_type, c.max_mhz, c.l3_id,
+        ms.owned_dofs, ms.ghost_dofs, ms.nnz_storage, ms.nnz_owned, last(proc_memory()), rss...]
+  end
+  gathered = gather(per_rank)
+
+  map_main(gathered) do g
+    cols = Dict(f => [g[r][i] for r in 1:length(g)] for (i, f) in enumerate(rank_fields))
+    cols["rank"] = collect(0:length(g)-1)
+    cores = core_summary(cols["core_type"], cols["max_mhz"])
+
     println("─"^60)
-    println("Procesos MPI        : ", length(ranks), "  partición ", parts)
+    println("Procesos MPI        : ", length(g), "  partición ", parts, "  núcleos ", cores)
     println("Elementos           : ", p.cells, "  (orden ", p.order, ")")
     println("Grados de libertad  : ", ndofs)
     println("Solver              : ", p.solver, p.nullspace ? " + near-null space" : "", ", block size ", p.blocksize)
     println("Iteraciones         : ", iterations)
     println("Flecha punta (FEM)  : ", δ_fem)
     println("Flecha Timoshenko   : ", δ_tim, "   (E-B: ", δ_eb, ")")
-    println("Error relativo      : ", abs(δ_fem - δ_tim) / δ_tim)
+    println("Error relativo      : ", qoi_err)
+    println("Memoria pico (suma) : ", round(sum(cols["hwm"]) / 2^30; digits=2), " GiB  (",
+            round(sum(cols["hwm"]) / ndofs / 1e3; digits=1), " kB/GDL)")
     println("Tiempo total (max)  : ", round(t_total; digits=3), " s")
     println("─"^60)
-    if p.csv !== nothing
-      write_csv_row(p, length(ranks), parts, ndofs, times, t_total, iterations, δ_fem)
-    end
+
+    p.record || return
+    commit, dirty, diff = git_info()
+    run = Dict(
+      "run" => Dict("id" => p.run_id, "study" => p.study, "sweep" => p.sweep, "tags" => p.tags,
+                    "timestamp" => string(now()), "status" => "ok"),
+      "case" => Dict("name" => "LinearElasticity", "problem" => "cantilever_beam"),
+      "params" => merge(Dict(ascii_key(k) => getproperty(p, k) for k in PARAM_KEYS),
+                        Dict("parts" => parts)),
+      "env" => Dict("host" => gethostname(), "nprocs" => length(g),
+                    "threads_per_rank" => Threads.nthreads(),
+                    "julia_version" => string(VERSION),
+                    "mpi_library" => join(string.(MPI.identify_implementation()), " "),
+                    "petsc_version" => string(GridapPETSc.libpetsc_version),
+                    "launch" => get(ENV, "MPISIM_LAUNCH", ""),
+                    "cmdline" => join([PROGRAM_FILE; ARGS], " "),
+                    "warmup" => true),
+      "code" => Dict("git_commit" => commit, "git_dirty" => dirty),
+    )
+    hwm = cols["hwm"]
+    metrics = Dict(
+      "problem" => Dict("ndofs" => ndofs, "ncells" => prod(p.cells),
+                        "nnz" => sum(cols["nnz_owned"]), "nnz_storage" => sum(cols["nnz_storage"]),
+                        "nnz_per_row" => sum(cols["nnz_owned"]) / ndofs),
+      "partition" => Dict("owned_dofs" => aggregate(cols["owned_dofs"]),
+                          "ghost_dofs" => aggregate(cols["ghost_dofs"]),
+                          "imbalance" => maximum(cols["owned_dofs"]) / (ndofs / length(g)),
+                          "ghost_ratio_max" => maximum(cols["ghost_dofs"] ./ cols["owned_dofs"])),
+      "time" => merge(Dict(ph => Dict("min" => stats[ph].min, "max" => stats[ph].max,
+                                      "avg" => stats[ph].avg) for ph in phases),
+                      Dict("total" => t_total)),
+      "memory" => Dict(
+        "rss" => Dict(ph => aggregate(cols["rss_"*ph]) for ph in ["start"; phases]),
+        "hwm" => aggregate(hwm),
+        "bytes_per_dof" => sum(hwm) / ndofs,
+        "bytes_per_dof_above_start" => (sum(hwm) - sum(cols["rss_start"])) / ndofs,
+        # CSC de Julia con índices Int64: 8 B valor + 8 B fila por nnz + punteros de columna
+        "matrix_julia_bytes" => 16 * sum(cols["nnz_storage"]) + 8 * (ndofs + length(g))),
+      "solver" => Dict("iterations" => iterations,
+                       "converged_reason" => solver_info.converged_reason,
+                       "residual_norm" => solver_info.residual_norm,
+                       "t_per_iteration" => iterations > 0 ? stats["solve"].max / iterations : 0.0),
+      "accuracy" => Dict("error_kind" => "qoi_reference", "qoi_name" => "tip_deflection",
+                         "qoi" => δ_fem, "qoi_ref" => δ_tim, "qoi_ref_name" => "timoshenko",
+                         "qoi_rel_err" => qoi_err),
+      "cpu" => Dict("summary" => cores, "n_core_types" => length(unique(zip(cols["core_type"], cols["max_mhz"])))),
+    )
+    write_run(rundir; run, metrics, ranks=cols,
+              manifest=joinpath(@__DIR__, "..", "Manifest.toml"), diff)
+    println("Registro            : ", rundir)
   end
   display(t)
   return (; uh, δ_fem, δ_tim, ndofs, iterations, t_total)
 end
 
-function write_csv_row(p, nprocs, parts, ndofs, times, t_total, iterations, δ_fem)
-  mkpath(dirname(abspath(p.csv)))
-  new = !isfile(p.csv)
-  open(p.csv, "a") do io
-    new && println(io, CSV_HEADER)
-    fields = Any[now(), nprocs, parts..., p.cells..., p.order, ndofs, p.solver,
-                 p.nullspace, p.blocksize, times..., t_total, iterations, δ_fem]
-    println(io, join(string.(fields), ","))
+"Nombre ASCII de un parámetro para el registro (columnas del índice fáciles de escribir): ν → nu."
+ascii_key(k::Symbol) = k === :ν ? "nu" : String(k)
+
+"""
+Tamaño de la matriz por rank: filas propias (GDL propios), columnas fantasma, nnz almacenados
+en la matriz local y nnz de las filas propias (la suma de estos es el nnz global).
+"""
+function matrix_stats(A)
+  map(partition(A), partition(axes(A, 1)), partition(axes(A, 2))) do lv, rows, cols
+    owned = local_to_own(rows)
+    nnz_owned = lv isa SparseMatrixCSC ? count(i -> owned[i] != 0, rowvals(lv)) : nnz(lv)
+    (; owned_dofs=own_length(rows), ghost_dofs=ghost_length(cols),
+       nnz_storage=nnz(lv), nnz_owned)
   end
 end
 
 # ---------------------------------------------------------------------------
 # Resolución del sistema lineal
 # ---------------------------------------------------------------------------
-function solve_problem(op, U, p, t)
+function solve_problem(op, U, p, start!, stop!)
   A = get_matrix(op)
   b = get_vector(op)
   if p.solver === :petsc
@@ -169,31 +262,45 @@ function solve_problem(op, U, p, t)
     GridapPETSc.Initialized() || GridapPETSc.Init(args=split(p.petsc_options))
 
     # setup: conversión de la matriz a PETSc + construcción de la jerarquía GAMG
-    tic!(t; barrier=true)
+    start!()
     N = p.nullspace ? petsc_nullspace(U, A, p.blocksize) : nothing
     ls = PETScLinearSolver(ksp -> ksp_setup(ksp, p.blocksize, N))
     ns = numerical_setup(symbolic_setup(ls, A), A)
-    toc!(t, "solver_setup")
+    stop!("solver_setup")
 
     # solve: iteraciones de CG
-    tic!(t; barrier=true)
+    start!()
     x = pzeros(partition(axes(A, 2)))
     solve!(x, ns, b)
-    toc!(t, "solve")
+    stop!("solve")
 
-    its = Ref{PETSC.PetscInt}()
-    @check_error_code PETSC.KSPGetIterationNumber(ns.ksp[], its)
+    info = ksp_info(ns.ksp[])
     uh = FEFunction(U, x)
     GridapPETSc.Finalize(ns)               # libera el KSP y la matriz PETSc
-    return uh, Int(its[])
+    return uh, info
   elseif p.solver === :julia
-    tic!(t; barrier=true)
+    start!()
     uh = solve(op)
-    toc!(t, "solve")
-    return uh, 0
+    stop!("solve")
+    return uh, (; iterations=0, converged_reason=0, residual_norm=0.0)
   else
     error("solver desconocido: $(p.solver)")
   end
+end
+
+"""
+Iteraciones, motivo de convergencia (`KSPConvergedReason`: > 0 convergió, < 0 divergió) y
+norma del residuo final. GridapPETSc no envuelve `KSPGetConvergedReason`: se llama directamente.
+"""
+function ksp_info(ksp)
+  its = Ref{PETSC.PetscInt}()
+  @check_error_code PETSC.KSPGetIterationNumber(ksp, its)
+  rnorm = Ref{PETSC.PetscReal}()
+  @check_error_code PETSC.KSPGetResidualNorm(ksp, rnorm)
+  reason = Ref{Cint}()
+  fptr = dlsym(GridapPETSc.libpetsc_handle[], :KSPGetConvergedReason)
+  @check_error_code ccall(fptr, PETSC.PetscErrorCode, (PETSC.KSP, Ptr{Cint}), ksp, reason)
+  (; iterations=Int(its[]), converged_reason=Int(reason[]), residual_norm=Float64(rnorm[]))
 end
 
 """
@@ -225,7 +332,11 @@ function main_mpi(; parts=nothing, kwargs...)
     parts_ = parts === nothing ? (nprocs, 1, 1) : Tuple(parts)
     @assert prod(parts_) == nprocs "prod(parts)=$(prod(parts_)) ≠ nprocs=$nprocs"
     ranks = distribute(LinearIndices((nprocs,)))
-    main(ranks, parts_; kwargs...)
+    kw = Dict{Symbol,Any}(kwargs)
+    if get(kw, :record, DEFAULTS.record) && get(kw, :run_id, nothing) === nothing
+      kw[:run_id] = MPI.bcast(new_run_id(), MPI.COMM_WORLD; root=0)  # mismo id en todos los ranks
+    end
+    main(ranks, parts_; kw...)
   end
 end
 
@@ -233,7 +344,7 @@ end
     warmup_mpi(; parts=nothing, kwargs...)
 
 Igual que `main_mpi`, pero con una malla diminuta (2 elementos por subdominio y
-dirección) y sin CSV: compila (JIT) todo el código para que la compilación de
+dirección) y sin registro: compila (JIT) todo el código para que la compilación de
 Julia quede fuera de las medidas de la ejecución siguiente.
 """
 function warmup_mpi(; parts=nothing, kwargs...)
@@ -242,25 +353,9 @@ function warmup_mpi(; parts=nothing, kwargs...)
     parts_ = parts === nothing ? (nprocs, 1, 1) : Tuple(parts)
     ranks = distribute(LinearIndices((nprocs,)))
     map_main(_ -> println("=== Calentamiento (compilación JIT): resultados no válidos ==="), ranks)
-    main(ranks, parts_; kwargs..., cells=2 .* parts_, csv=nothing)
+    main(ranks, parts_; kwargs..., cells=2 .* parts_, record=false, vtk=false)
     map_main(_ -> println("=== Fin del calentamiento ===\n"), ranks)
   end
-end
-
-"""
-Cada rank imprime en qué núcleos puede ejecutarse (Linux). Sirve para comprobar
-que `-bind-to core` fija cada proceso a un núcleo distinto.
-"""
-function print_affinity(ranks)
-  map(ranks) do r
-    line = try
-      only(filter(startswith("Cpus_allowed_list"), readlines("/proc/self/status")))
-    catch
-      "Cpus_allowed_list: ?"
-    end
-    print("Afinidad CPU -> rank $(r-1): núcleos $(strip(split(line, ':')[2]))\n")  # una sola escritura: no se mezclan líneas
-  end
-  return nothing
 end
 
 """
@@ -272,7 +367,7 @@ de PartitionedArrays). Útil para desarrollar sin `mpiexec`. Usa el solver Julia
 function main_debug(parts=(2, 1, 1); kwargs...)
   with_debug() do distribute
     ranks = distribute(LinearIndices((prod(parts),)))
-    main(ranks, parts; solver=:julia, kwargs...)
+    main(ranks, parts; solver=:julia, run_id=new_run_id(), study="debug", kwargs...)
   end
 end
 

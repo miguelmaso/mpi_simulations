@@ -2,4 +2,4 @@
 #   julia --project=. scripts/debug.jl
 include(joinpath(@__DIR__, "..", "src", "LinearElasticityMPI.jl"))
 using .LinearElasticityMPI
-main_debug((2, 2, 1); write_vtk=false)
+main_debug((2, 2, 1))

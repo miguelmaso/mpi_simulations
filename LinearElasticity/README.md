@@ -17,9 +17,14 @@ Paquetes: `Gridap`, `GridapDistributed` (modelo y espacios FE distribuidos),
 
 ```
 src/LinearElasticityMPI.jl   # modelo, formulación, solver, post-proceso
+src/KrylovSolvers.jl         # near-null space y block size para GAMG
+src/Runs.jl                  # registro de ejecuciones e índice (solo stdlib, sin MPI)
 scripts/run.jl               # punto de entrada con mpiexec (+ argumentos CLI)
 scripts/debug.jl             # 1 proceso emulando 4 subdominios (sin MPI)
-results/                     # salida VTK (beam.pvtu + piezas por rank)
+scripts/strong_scaling.sh    # barrido de escalabilidad fuerte
+scripts/scaling_report.jl    # tabla y figura de un estudio, desde el índice
+scripts/collect_runs.jl      # regenera el índice
+../data/                     # registros, índice y figuras (fuera de git)
 ```
 
 ## Instalación (una vez)
@@ -43,8 +48,9 @@ el mismo con el que está compilado PETSc_jll), así que no hace falta MPI del s
 
 Opciones: `--cells nx ny nz`, `--parts px py pz` (por defecto `(nprocs,1,1)`),
 `--order k`, `--solver petsc|julia`, `--nullspace` (modos de sólido rígido para GAMG),
-`--csv fichero` (añadir una fila de tiempos). Antes de la ejecución medida, `run.jl`
-resuelve un problema diminuto para que la compilación JIT no entre en los tiempos. Ejemplo:
+`--blocksize 3|1`, `--vtk` (escribir los campos), `--study nombre`, `--tag t`, `--no-record`.
+Antes de la ejecución medida, `run.jl` resuelve un problema diminuto para que la compilación JIT
+no entre en los tiempos. Ejemplo:
 
 ```bash
 ./mpiexecjl -n 4 --project=. julia -t 1 scripts/run.jl --order 2 --cells 80 8 8 --parts 2 2 1
@@ -56,7 +62,36 @@ Sin MPI (modo debug de PartitionedArrays, útil para desarrollar):
 julia --project=. scripts/debug.jl
 ```
 
-Los resultados se abren en ParaView con `results/beam.pvtu` (campo `part` = subdominio).
+Con `--vtk`, los campos quedan en `<run>/fields/beam.pvtu` y se abren en ParaView (campo `part` =
+subdominio).
+
+## Registro de ejecuciones
+
+Cada ejecución medida escribe su propia carpeta `data/runs/<run_id>/`, en la raíz del repositorio
+(o en `$MPISIM_DATA` si está definida, p. ej. un disco local en el clúster):
+
+| Fichero | Contenido |
+|---|---|
+| `run.toml` | estudio, barrido, etiquetas, parámetros, host, nº de procesos, versiones, commit (y si había cambios) |
+| `metrics.toml` | GDL, nnz, partición (GDL propios/fantasma, desequilibrio), tiempos por fase (mín/máx/media), memoria por fase y pico (suma/máx), bytes/GDL, iteraciones, motivo de convergencia, cantidad de interés y su error |
+| `ranks.csv` | por rank: CPU, tipo de núcleo (P/E) y frecuencia máxima, dominio L3, GDL, nnz, memoria al final de cada fase |
+| `Manifest.toml`, `code.diff` | entorno de Julia y cambios sin commit |
+| `stdout.log` | salida completa (la escribe el lanzador) |
+
+El nombre de la carpeta no significa nada: todo está en los ficheros. `scripts/collect_runs.jl`
+reúne una fila por ejecución en `data/index/runs.csv`, que se puede borrar y regenerar cuando se
+quiera. Para analizar en Julia:
+
+```julia
+include("src/Runs.jl"); using .Runs
+rows = collect_runs()                       # o read_index()
+q2 = filter(r -> r["params.order"] == 2 && r["env.nprocs"] >= 4, rows)
+```
+
+La memoria es la residente (`VmRSS`) al final de cada fase y el pico (`VmHWM`) del proceso.
+Cada proceso parte de ~1,4 GB (Julia, paquetes y código compilado), así que con muchos procesos
+esa base pesa: `memory.bytes_per_dof_above_start` la descuenta. Más detalle en
+[docs/medidas_y_datos.md](../docs/medidas_y_datos.md).
 
 ## Resultados de referencia (este ordenador)
 
@@ -76,10 +111,26 @@ scripts/strong_scaling.sh
 ```
 
 Lanza la malla Q2 de 144×12×12 (540k DOFs, unos 14 GB de pico con p = 1) con
-p = 1, 2, 3, 4, 6, 8, 12 y deja en
-`results/scaling/strong_<fecha>/` el CSV de tiempos, los logs y un resumen con speedup y
-eficiencia (`scripts/summarize_scaling.jl`). Los parámetros se cambian con variables de
-entorno, por ejemplo `NPROCS="1 2 4" CELLS="96 8 8" scripts/strong_scaling.sh`.
+p = 1, 2, 3, 4, 6, 8, 12. Cada ejecución deja su registro, con el mismo `study` y el mismo
+`sweep` (fecha del barrido). Al terminar, `scripts/scaling_report.jl` imprime la tabla y guarda
+en `data/figures/<estudio>__<barrido>.png` cuatro paneles: tiempo por fase, eficiencias (también
+la del tiempo por iteración, porque las iteraciones de GAMG cambian con la partición), iteraciones
+y memoria. Bajo cada p se indican los núcleos usados (`P5.0×1 P4.9×3 E4.0×2`). Los parámetros se
+cambian con variables de entorno:
+
+```bash
+STUDY=prueba NPROCS="1 2 4" CELLS="96 8 8" scripts/strong_scaling.sh
+```
+
+Para rehacer el informe de un estudio sin volver a ejecutar:
+
+```bash
+julia --project=. scripts/scaling_report.jl strong_scaling        # último barrido
+```
+
+```bash
+julia --project=. scripts/scaling_report.jl strong_scaling all    # todos los barridos
+```
 
 ## Hacia el servidor de cálculo
 
