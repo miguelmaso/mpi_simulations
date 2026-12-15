@@ -132,8 +132,8 @@ y de `-log_view` como texto.
 
 ## 3. Gráficos necesarios, por pregunta
 
-Movido al [README del repositorio](../README.md#pregunta--gráfico). Los gráficos salen siempre del
-índice de ejecuciones, con filtros.
+Movido al [README del repositorio](../README.md#pregunta--gráfico). Los gráficos salen siempre de
+`data/runs/`, con filtros.
 
 ---
 
@@ -153,15 +153,15 @@ Movido al [README del repositorio](../README.md#pregunta--gráfico). Los gráfic
 ### Estructura y flujo
 
 Principio: **el nombre de carpeta no significa nada; el significado está en los metadatos y se
-consulta en lugar de navegar.** La estructura de carpetas y el flujo (estudio → ejecución → índice →
-análisis) están en el [README del repositorio](../README.md#estructura). Todo `data/` queda fuera de
+consulta en lugar de navegar.** La estructura de carpetas y el flujo (estudio → ejecución →
+informe) están en el [README del repositorio](../README.md#estructura). Todo `data/` queda fuera de
 git; el `Manifest.toml` se copia dentro de cada registro.
 
 ### ¿Gestor de simulaciones o "base de datos común"?
 Las dos cosas a la vez, pero ligeras:
-- **No hace falta una base de datos de servidor.** Con cientos o miles de ejecuciones, un índice
-  regenerable (Arrow o CSV, o DuckDB si se quieren consultas SQL) es suficiente. La fuente de verdad
-  son las carpetas `runs/` y el índice se puede borrar y reconstruir.
+- **No hace falta una base de datos de servidor.** La fuente de verdad son las carpetas
+  `runs/`, y leerlas todas es inmediato. Hubo un índice (`data/index/runs.csv`), retirado el 15-dic
+  porque ningún programa lo leía.
 - **Gestor de simulaciones:** existe DrWatson.jl (`savename`, `tagsave` con commit de git,
   `collect_results` hacia un DataFrame). Resuelve parte del problema, pero codifica parámetros en el
   nombre de fichero, que es justo lo que se quiere evitar, y no sabe nada de MPI. Mi recomendación
@@ -256,3 +256,4 @@ la caída de eficiencia a partir de ahí se debe también a los núcleos E, más
 Informes (15-dic-2026): `tools/report.jl` sustituye a `scaling_report.jl` y `stream_report.jl`. Cada
 estudio declara sus gráficos (`report = [...]`), que son funciones de `tools/plots/panels.jl`. Todos
 comparten el eje de procesos: numérico (log2 con más de 16) y con franjas por tipo de núcleo.
+El informe lee directamente `data/runs/`: el índice en CSV del paso 1 ya no existe.

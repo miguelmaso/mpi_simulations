@@ -2,7 +2,7 @@
 Cálculo distribuido para HyperFEM: el *cómo en paralelo*, mientras HyperFEM define el *qué*.
 
 Contenido actual (lo que ya se ha repetido o se va a repetir entre casos):
-- `Runs`: registro de cada ejecución en `data/runs/<id>/` e índice consultable (solo stdlib).
+- `Runs`: registro de cada ejecución en `data/runs/<id>/` y su lectura (solo stdlib).
 - `KrylovSolvers.jl`: near-null space y block size para CG + GAMG sobre matrices distribuidas.
 - `PetscDiagnostics.jl`: inicialización de PETSc con registro de eventos, `ksp_view.txt`,
   `petsc_log.txt`, historia del residuo y su lectura a métricas.
@@ -25,7 +25,7 @@ using Libdl: dlsym
 include("Runs.jl")
 using .Runs
 export Runs, new_run_id, default_datadir, run_dir, proc_memory, cpu_info, cpu_details, git_info,
-       aggregate, core_summary, write_run, write_csv, read_csv, collect_runs, read_index,
+       aggregate, core_summary, write_run, write_csv, read_csv, collect_runs,
        machine_info
 
 include("KrylovSolvers.jl")

@@ -235,7 +235,7 @@ function main(ranks, parts; kwargs...)
   return (; uh, δ_fem, δ_tim, ndofs, iterations, t_total)
 end
 
-"Nombre ASCII de un parámetro para el registro (columnas del índice fáciles de escribir): ν → nu."
+"Nombre ASCII de un parámetro para el registro (claves fáciles de escribir): ν → nu."
 ascii_key(k::Symbol) = k === :ν ? "nu" : String(k)
 
 # ---------------------------------------------------------------------------

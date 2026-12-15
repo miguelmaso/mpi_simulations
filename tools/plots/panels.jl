@@ -1,13 +1,13 @@
 # Un gráfico por función. Cada uno recibe los datos de un barrido `d` (ver report.jl) y devuelve
 # su figura y las columnas que aporta a la tabla.
 #
-#   d.rows        filas del índice, una por p       d.ps         número de procesos
+#   d.rows        ejecuciones, una por p            d.ps         número de procesos
 #   d.last_core   núcleo que se añade con cada p
 #
 # Gráfico nuevo: escribir `panel_x(d) -> (; plot, columns, note)` y añadirlo a PANELS.
 include("axes.jl")
 
-"Columna del índice como vector de reales (`NaN` donde no hay dato)."
+"Un campo de todas las ejecuciones como vector de reales (`NaN` donde no hay dato)."
 column(rows, k) = [Float64(coalesce(get(r, k, missing), NaN)) for r in rows]
 has(rows, k) = any(isfinite, column(rows, k))
 peak(vs...) = maximum(filter(isfinite, reduce(vcat, vs)); init=0.0)

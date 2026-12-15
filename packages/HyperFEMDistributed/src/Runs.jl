@@ -1,6 +1,5 @@
 """
-Registro de ejecuciones: cada ejecución escribe su propia carpeta `data/runs/<run_id>/` y un
-índice regenerable (`data/index/runs.csv`) reúne una fila por ejecución.
+Registro de ejecuciones: cada ejecución escribe su propia carpeta `data/runs/<run_id>/`.
 
     data/runs/<run_id>/
       run.toml       parámetros y entorno: qué se ejecutó, dónde y con qué código
@@ -12,8 +11,8 @@ Registro de ejecuciones: cada ejecución escribe su propia carpeta `data/runs/<r
       stdout.log     salida del proceso (la escribe el lanzador, no este módulo)
       fields/        VTK, solo si se pide
 
-El nombre de la carpeta no significa nada: el significado está en los ficheros y se consulta
-con el índice (`collect_runs`, `read_index`). Ver docs/medidas_y_datos.md.
+El nombre de la carpeta no significa nada: el significado está en los ficheros, y
+`collect_runs` los lee todos. Ver docs/medidas_y_datos.md.
 
 Submódulo autocontenido (solo stdlib) y sin MPI: el código del caso reúne las métricas por rank
 y llama a `write_run` desde el rank principal.
@@ -26,7 +25,7 @@ using SHA: sha1
 using TOML
 
 export new_run_id, default_datadir, run_dir, proc_memory, cpu_info, cpu_details, git_info,
-       aggregate, core_summary, write_run, write_csv, read_csv, collect_runs, read_index,
+       aggregate, core_summary, write_run, write_csv, read_csv, collect_runs,
        machine_info
 
 # ---------------------------------------------------------------------------
@@ -336,7 +335,7 @@ function read_csv(path)
 end
 
 # ---------------------------------------------------------------------------
-# Índice
+# Lectura de los registros
 # ---------------------------------------------------------------------------
 
 "Aplana un diccionario anidado: `Dict(\"time\" => Dict(\"solve\" => Dict(\"max\" => 1.0)))` → `\"time.solve.max\" => 1.0`."
@@ -349,15 +348,14 @@ function flatten(d::AbstractDict, prefix="", out=Dict{String,Any}())
 end
 
 """
-    collect_runs(datadir=default_datadir(); write=true) -> Vector{Dict}
+    collect_runs(datadir=default_datadir()) -> Vector{Dict}
 
 Lee `run.toml` y `metrics.toml` de cada `datadir/runs/*/` y devuelve una fila aplanada por
-ejecución (`params.order`, `time.solve.max`, …), ordenadas por `run.timestamp`. Con
-`write=true` guarda el índice en `datadir/index/runs.csv`. Un campo nuevo es una columna más:
-las ejecuciones antiguas quedan con la celda vacía. Las carpetas sin `metrics.toml` (ejecución
-fallida o en curso) se cuentan pero no entran.
+ejecución (`params.order`, `time.solve.max`, …), ordenadas por `run.timestamp`. Cada fila
+tiene solo los campos que escribió su caso. Las carpetas sin `metrics.toml` (ejecución fallida o en
+curso) se avisan pero no entran.
 """
-function collect_runs(datadir=default_datadir(); write=true)
+function collect_runs(datadir=default_datadir())
   root = joinpath(datadir, "runs")
   rows = Dict{String,Any}[]
   incomplete = String[]
@@ -375,16 +373,7 @@ function collect_runs(datadir=default_datadir(); write=true)
   end
   sort!(rows; by=r -> string(get(r, "run.timestamp", "")))
   isempty(incomplete) || @info "Ejecuciones sin registro completo (fallidas o en curso): $(join(incomplete, ", "))"
-  if write && !isempty(rows)
-    cols = sort(unique(Iterators.flatten(keys.(rows))))
-    table = Dict(c => [get(r, c, missing) for r in rows] for c in cols)
-    mkpath(joinpath(datadir, "index"))
-    write_csv(joinpath(datadir, "index", "runs.csv"), table; first=["run.id"])
-  end
   rows
 end
-
-"Lee el índice (`datadir/index/runs.csv`) como vector de filas `Dict(columna => valor)`."
-read_index(datadir=default_datadir()) = read_csv(joinpath(datadir, "index", "runs.csv"))
 
 end # module

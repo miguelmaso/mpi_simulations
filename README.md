@@ -16,7 +16,7 @@ mpi_simulations/
 ├── packages/
 │   └── HyperFEMDistributed/      # código que importan los casos (paquete, extensiones: por decidir)
 │       └── src/
-│           ├── Runs.jl           #   registro de ejecuciones e índice
+│           ├── Runs.jl           #   registro de ejecuciones
 │           ├── KrylovSolvers.jl  #   near-null space y block size para GAMG
 │           └── PetscDiagnostics.jl  # ksp_view, log de PETSc, residuos
 ├── cases/                        # qué se calcula: una carpeta con su Project.toml por caso
@@ -32,11 +32,10 @@ mpi_simulations/
 │   └── stream_laptop.toml
 ├── tools/                        # programas que no son de un caso; entorno propio (Plots)
 │   ├── sweep.jl                  #   lanzador de estudios
-│   ├── report.jl                 #   tabla y figura de un barrido desde el índice
+│   ├── report.jl                 #   tabla y figura de un barrido
 │   ├── plots/
 │   │   ├── axes.jl               #   eje de procesos y colores, comunes a todos los gráficos
 │   │   └── panels.jl             #   una función por gráfico
-│   ├── collect_runs.jl           #   regenera el índice
 │   └── mpiexecjl                 #   lanzador de MPI.jl (fuera de git)
 └── data/                         # fuera de git; $MPISIM_DATA para cambiarla (disco local en el clúster)
     ├── runs/
@@ -50,7 +49,6 @@ mpi_simulations/
     │       ├── ksp_view.txt      #   -ksp_view (jerarquía de GAMG)
     │       ├── stdout.log
     │       └── fields/           #   VTK solo si se pide
-    ├── index/runs.csv            # índice derivado: una fila por ejecución (se regenera)
     └── figures/
 ```
 
@@ -97,11 +95,10 @@ Para el informe de un barrido concreto, añadir a `report.jl` el identificador q
 2. **Ejecución:** `run.jl` recibe los parámetros, ejecuta y escribe *su* carpeta `data/runs/<run_id>/`.
    Solo escribe el rank 0, con las métricas por rank reunidas por MPI. Nunca escribe fuera de su
    carpeta.
-3. **Índice:** `tools/collect_runs.jl` recorre `data/runs/*/` y construye una tabla con una fila por ejecución y
-   las columnas aplanadas. Un campo nuevo es una columna más; las ejecuciones antiguas quedan con
-   la celda vacía, no rompen nada.
-4. **Análisis:** los gráficos son funciones de esa tabla con filtros (`study == ...`,
-   `order in (2,3)`, `host == ...`) y se guardan junto al informe que los cita.
+3. **Informe:** `tools/report.jl` lee `data/runs/*/`, se queda con las ejecuciones de un barrido y
+   dibuja los gráficos que pide el estudio.
+
+Para buscar carpetas a mano: `grep -l 'study = "strong_q2_beam"' data/runs/*/run.toml`.
 
 ## Pregunta → gráfico
 

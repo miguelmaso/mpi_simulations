@@ -1,4 +1,4 @@
-# Informe de un estudio: la tabla y los gráficos que pide su TOML, leídos del índice de ejecuciones.
+# Informe de un estudio: la tabla y los gráficos que pide su TOML, leídos de data/runs/.
 #
 #   julia --project=tools tools/report.jl studies/strong_q2_beam.toml                    # último barrido
 #   julia --project=tools tools/report.jl studies/strong_q2_beam.toml 20261204-154254    # uno concreto
@@ -36,10 +36,10 @@ function last_core(r)
   replace(core_summary([k["core_type"]], [k["max_mhz"]]), r"×\d+" => "")
 end
 
-index = collect_runs()
-of_study(s) = filter(r -> get(r, "run.study", "") == s, index)
+runs = collect_runs()
+of_study(s) = filter(r -> get(r, "run.study", "") == s, runs)
 sweep = length(ARGS) == 2 ? ARGS[2] : last_sweep(of_study(spec["study"]))
-rows = sweep_rows(index, sweep)
+rows = sweep_rows(runs, sweep)
 isempty(rows) && error("no hay ejecuciones de $(spec["study"])" * (isempty(sweep) ? "" : ", barrido $sweep"))
 study = rows[1]["run.study"]
 host = rows[1]["env.host"]

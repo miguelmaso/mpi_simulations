@@ -203,7 +203,7 @@ Las GPU FP64 previstas quedan fuera de este plan.
 | 6 | **Escalado débil:** estudio `studies/weak_*.toml` con GDL por rank fijos y la malla creciendo según la partición más cúbica. Q1 y Q2, p = 1, 2, 4 (P) y 8. | CSV + gráfica eficiencia débil e iteraciones |
 | 7 | **Experimento de partición:** mismo problema con `(p,1,1)`, `(2,2,1)` y `(2,2,2)`, en dominio esbelto y cúbico. Extraer de PartitionedArrays los GDL propios y fantasma por rank. | Tabla partición → tiempo de ensamblado y solve |
 | 8 | **Solución manufacturada** en un cubo (campo trigonométrico con fuerza de volumen exacta) y errores L2/H1 relativos. Convergencia en órdenes 1, 2 y 3, registrando también nnz, memoria pico y tiempo. Repetir con malla distorsionada aleatoriamente. | Primeras gráficas error–GDL **y** error–memoria |
-| 9 | **Esqueleto del paquete** con el registro de ejecuciones (un registro por ejecución en `data/runs/<id>/` + índice consultable), los timers por fase y el medidor de memoria. Que lo usen los scripts de las tareas 6–8. Detalle en [docs/medidas_y_datos.md](docs/medidas_y_datos.md). | Hecho: `packages/HyperFEMDistributed` |
+| 9 | **Esqueleto del paquete** con el registro de ejecuciones (un registro por ejecución en `data/runs/<id>/`), los timers por fase y el medidor de memoria. Que lo usen los scripts de las tareas 6–8. Detalle en [docs/medidas_y_datos.md](docs/medidas_y_datos.md). | Hecho: `packages/HyperFEMDistributed` |
 | 10 | Actualizar el README con las conclusiones y anotar las preguntas que hayan salido. | Cuaderno de aprendizaje al día |
 
 **Criterio de éxito de las dos semanas:** saber cuánta memoria cuesta cada GDL Q1/Q2/Q3 y en qué se
