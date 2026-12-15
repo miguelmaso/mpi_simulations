@@ -231,7 +231,8 @@ siguientes son del barrido 20261215-123619, en `performance`; coinciden con las 
 Cada ejecución con PETSc guarda `bandwidth.matmult_gbs` y `bandwidth.ksp_solve_gbs`:
 ancho de banda efectivo estimado a partir de los Mflop/s de PETSc, a 8 B/flop (8 B de valor + 8 B
 de índice por cada 2 flops), así que es una cota inferior. El informe de escalado compara esa cifra
-con el último barrido de STREAM de la misma máquina (panel y columna %STREAM). En el portátil, Triad
+con el último barrido del estudio de STREAM que declara `reference`, en la misma máquina (columna
+`% Triad`). En el portátil, Triad
 satura en ~78 GB/s con 4 procesos (P) y llega a 85 GB/s con 16. Los núcleos LP-E (CPU 12–15) no
 tienen L3.
 STREAM cuenta solo los bytes del programa. En una CPU normal, cada escritura obliga a leer antes la
@@ -240,7 +241,7 @@ Triad (no 24). Con esa corrección los dos kernels difieren menos del 6 %, lo qu
 GB/s con p = 4 y ~109 GB/s con p = 12. No está comprobado con contadores hardware.
 Lectura de `strong_q2_beam` (barrido 20261204-154254), con el MatMult efectivo (cota inferior):
 
-| p | % de Triad (%STREAM del informe) | % del bus (Triad × 4/3) |
+| p | % de Triad (columna `% Triad`) | % del bus (Triad × 4/3) |
 |---|---|---|
 | 1 | 64 | 48 |
 | 4 | 92 | 69 |
@@ -250,3 +251,7 @@ Lectura de `strong_q2_beam` (barrido 20261204-154254), con el MatMult efectivo (
 El SpMV casi solo lee, por eso puede pasar del 100 % de Triad: no hay error, y Triad sin corregir no
 es el techo. El solve se acerca al límite de memoria al crecer p, pero con p = 4 aún queda margen;
 la caída de eficiencia a partir de ahí se debe también a los núcleos E, más lentos.
+
+Informes (15-dic-2026): `tools/report.jl` sustituye a `scaling_report.jl` y `stream_report.jl`. Cada
+estudio declara sus gráficos (`report = [...]`), que son funciones de `tools/plots/panels.jl`. Todos
+comparten el eje de procesos: numérico (log2 con más de 16) y con franjas por tipo de núcleo.

@@ -32,8 +32,10 @@ mpi_simulations/
 │   └── stream_laptop.toml
 ├── tools/                        # programas que no son de un caso; entorno propio (Plots)
 │   ├── sweep.jl                  #   lanzador de estudios
-│   ├── scaling_report.jl         #   tabla y figura de escalado desde el índice
-│   ├── stream_report.jl          #   tabla y figura de STREAM desde el índice
+│   ├── report.jl                 #   tabla y figura de un barrido desde el índice
+│   ├── plots/
+│   │   ├── axes.jl               #   eje de procesos y colores, comunes a todos los gráficos
+│   │   └── panels.jl             #   una función por gráfico
 │   ├── collect_runs.jl           #   regenera el índice
 │   └── mpiexecjl                 #   lanzador de MPI.jl (fuera de git)
 └── data/                         # fuera de git; $MPISIM_DATA para cambiarla (disco local en el clúster)
@@ -71,18 +73,22 @@ julia --project=tools -e 'using Pkg; Pkg.instantiate(); using MPI; MPI.install_m
 ## Uso
 
 ```bash
-julia --project=tools tools/sweep.jl studies/strong_q2_beam.toml
+julia --project=tools tools/sweep.jl studies/strong_q2_beam.toml     # lanza
+```
+
+```bash
+julia --project=tools tools/report.jl studies/strong_q2_beam.toml    # tabla y figura del último barrido
 ```
 
 Ancho de banda de la máquina (una vez por máquina, con el mismo perfil de energía que los demás
-estudios; el informe de escalado usa el último barrido):
+estudios; los que lo declaran en `reference` se comparan con su último barrido):
 
 ```bash
 julia --project=tools tools/sweep.jl studies/stream_laptop.toml
 ```
 
-Prueba rápida de un estudio: añadir `--set nprocs=[1,2] --set cells=[48,6,6] --study prueba`. El informe de un
-estudio ya ejecutado se rehace con `julia --project=tools tools/scaling_report.jl <estudio>`.
+Prueba rápida de un estudio: añadir a `sweep.jl` `--set nprocs=[1,2] --set cells=[48,6,6] --study prueba`.
+Para el informe de un barrido concreto, añadir a `report.jl` el identificador que imprime `sweep.jl`.
 
 ## Flujo
 

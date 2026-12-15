@@ -7,7 +7,8 @@
 # `--set clave=valor` sustituye el valor en la sección donde ya está la clave ([sweep] o [fixed]).
 #
 # Formato del estudio (ver studies/):
-#   study, description, hypothesis, report   nombre, qué y por qué, informe al terminar (tools/<report>_report.jl; "" = ninguno)
+#   study, description, hypothesis           nombre, qué y por qué
+#   report, reference                        no se usan aquí: son para report.jl
 #   [case]    path, script                    caso a ejecutar (rutas relativas a la raíz del repo)
 #   [launch]  mpiexec, args, threads          cómo se lanza cada ejecución
 #   [fixed]   parámetros comunes              → opciones del script: clave = valor → --clave valor
@@ -47,9 +48,6 @@ while i <= length(ARGS)
 end
 
 study = spec["study"]
-report = get(spec, "report", "")
-report_script = joinpath(@__DIR__, "$(report)_report.jl")
-isempty(report) || isfile(report_script) || error("no existe el informe $report_script")
 case = abspath_root(spec["case"]["path"])
 script = joinpath(case, get(spec["case"], "script", "run.jl"))
 launch = get(spec, "launch", Dict())
@@ -107,10 +105,4 @@ for c in combos
 end
 dry && exit()
 failed > 0 && println("$failed ejecuciones fallidas")
-
-# --- Informe ------------------------------------------------------------------
-if isempty(report)
-  collect_runs()
-else
-  run(`$(Base.julia_cmd()) --project=$(@__DIR__) $report_script $study $sweep`)
-end
+println("Informe: julia --project=tools tools/report.jl $(ARGS[1]) $sweep")

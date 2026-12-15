@@ -2,7 +2,7 @@ study = "stream_laptop"
 description = "Ancho de banda de memoria del portátil (STREAM Copy y Triad) frente al número de procesos"
 hypothesis = """
 La memoria se satura con pocos procesos: añadir núcleos reparte el mismo ancho de banda entre más."""
-report = "stream"
+report = ["bandwidth", "bandwidth_per_process"]  # ver tools/plots/panels.jl
 
 [case]
 path = "cases/Stream"
