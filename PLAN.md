@@ -102,7 +102,8 @@ fases 2 y 3 pueden solaparse.
 
 ### Fase D: Ensamblado con HyperFEMKernels y paquete propio (semanas 6–8)
 1. Ensamblar el mismo problema con el `CompiledBackend` y comparar tiempo y memoria de ensamblado
-   frente a Gridap lazy, por rank y en escalado.
+   frente a Gridap lazy, por rank y en escalado. Hecho para la viga lineal, con `AffineKernelOperator`:
+   [docs/ensamblaje_kernels.md](docs/ensamblaje_kernels.md).
 2. **Híbrido MPI × hilos:** HyperFEMKernels usa hilos. Barrer combinaciones como 16×1, 8×2 y 4×4
    en el portátil y, más adelante, 64×1, 16×4 y 8×8 en la workstation, con atención a NUMA.
 3. Matrix-free para Q3: memoria y tiempo por aplicación del operador frente a la matriz ensamblada,

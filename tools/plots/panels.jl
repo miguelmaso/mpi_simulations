@@ -31,6 +31,18 @@ function panel_time(d)
      note="Tiempos: máximo entre ranks.")
 end
 
+"Pasos del ensamblaje con HyperFEMKernels (máximo entre ranks)."
+function panel_assembly_steps(d)
+  steps = ["operator" => "operador y patrón", "allocate" => "reservar matriz", "fill" => "integrar", "extract" => "extraer filas"]
+  T = [column(d.rows, "time.assembly_steps.$k") for (k, _) in steps]
+  plt = procs_plot(d; ylabel="tiempo [s]", title="Pasos del ensamblaje", ymax=peak(sum(T)), legend=:topright)
+  for k in length(T):-1:1
+    bar!(plt, d.ps, sum(T[1:k]); label=last(steps[k]), bar_width=bar_widths(d.ps), lw=0)
+  end
+  (; plot=plt, columns=["operador s" => T[1], "reservar s" => T[2], "integrar s" => T[3], "extraer s" => T[4]],
+     note="Al reensamblar solo se repiten integrar y extraer.")
+end
+
 "Eficiencia del escalado fuerte respecto al menor p."
 function panel_efficiency(d)
   eff(t) = t[1] * d.ps[1] ./ (t .* d.ps)
@@ -101,6 +113,7 @@ panel_bandwidth_per_process(d) = bandwidth_panel(d; per_process=true)
 # Nombre en los estudios (`report = [...]`) → función
 const PANELS = Dict(
   "time" => panel_time,
+  "assembly_steps" => panel_assembly_steps,
   "efficiency" => panel_efficiency,
   "iterations" => panel_iterations,
   "memory" => panel_memory,

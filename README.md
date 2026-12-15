@@ -24,11 +24,17 @@ mpi_simulations/
 │   │   ├── src/                  #   formulación, solver
 │   │   ├── run.jl                #   punto de entrada: params → registro
 │   │   └── debug.jl              #   sin MPI (PartitionedArrays en modo debug)
+│   ├── LinearElasticityKernels/  # la misma viga, ensamblada con HyperFEMKernels
+│   │   ├── src/                  #   KernelAssembly.jl: reparto entre ranks
+│   │   ├── run.jl
+│   │   └── check.jl              #   compara matriz y vector con los de Gridap
 │   └── Stream/                   # ancho de banda de memoria de la máquina (Copy, Triad)
 │       ├── src/
 │       └── run.jl
 ├── studies/                      # definiciones de estudios (en git): qué se barre y por qué
 │   ├── strong_q2_beam.toml       #   parámetros fijos + barridos + hipótesis
+│   ├── strong_q2_beam_kernels.toml
+│   ├── strong_q2_beam_kernels_general.toml
 │   └── stream_laptop.toml
 ├── tools/                        # programas que no son de un caso; entorno propio (Plots)
 │   ├── sweep.jl                  #   lanzador de estudios
@@ -58,6 +64,10 @@ mpi_simulations/
 
 ```bash
 julia --project=cases/LinearElasticity -e 'using Pkg; Pkg.instantiate()'
+```
+
+```bash
+julia --project=cases/LinearElasticityKernels -e 'using Pkg; Pkg.instantiate()'
 ```
 
 ```bash
