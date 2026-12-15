@@ -5,7 +5,7 @@
 #   julia --project=tools tools/scaling_report.jl <estudio> all        # todos (última ejecución por p)
 #
 # Regenera el índice, imprime la tabla y guarda en data/figures/:
-#   <estudio>__<barrido>.png   4 paneles: tiempo por fase, eficiencias, iteraciones, memoria
+#   <estudio>__<barrido>.png   6 paneles: tiempo por fase, eficiencias, iteraciones, memoria, ancho de banda, % de STREAM
 #   <estudio>__<barrido>.txt   la tabla
 ENV["GKSwstype"] = "100"  # GR sin ventana (también en servidores sin pantalla)
 using HyperFEMDistributed.Runs
@@ -14,7 +14,8 @@ using Plots
 default(mswidth=0, lw=2)
 
 study = ARGS[1]
-rows = filter(r -> get(r, "run.study", "") == study, collect_runs())
+all_rows = collect_runs()
+rows = filter(r -> get(r, "run.study", "") == study, all_rows)
 isempty(rows) && error("no hay ejecuciones del estudio \"$study\"")
 sweeps = unique(string.(get.(rows, "run.sweep", "")))
 sweep = length(ARGS) > 1 ? ARGS[2] : last(sort(sweeps))
@@ -36,6 +37,18 @@ its = col("solver.iterations")
 tit = col("solver.t_per_iteration")
 copx = col("solver.pc.operator_complexity")
 hwm = col("memory.hwm.sum") ./ 2^30
+bw_mat = col("bandwidth.matmult_gbs")
+bw_ksp = col("bandwidth.ksp_solve_gbs")
+# Último barrido de STREAM en la misma máquina (caso Stream), para comparar
+host = string(r1["env.host"])
+stream = filter(r -> r["case.name"] == "Stream" && r["env.host"] == host && r["run.sweep"] != "", all_rows)
+isempty(stream) || filter!(r -> r["run.sweep"] == maximum(s["run.sweep"] for s in stream), stream)
+sort!(stream; by=r -> r["env.nprocs"])
+function stream_at(p)
+  i = findfirst(r -> r["env.nprocs"] == p, stream)
+  i === nothing ? NaN : Float64(stream[i]["stream.triad_gbs"])
+end
+pct = 100 .* bw_mat ./ stream_at.(ps)
 base = col("memory.rss.start.sum") ./ 2^30
 p0 = ps[1]
 eff(t) = t[1] * p0 ./ (t .* ps)
@@ -47,19 +60,23 @@ title = @sprintf("%s · %s · orden %s · %s celdas · %d GDL", study, sweep, r1
                  fmtvec(r1["params.cells"]), ndofs)
 io = IOBuffer()
 println(io, title)
-println(io, @sprintf("%4s %5s %5s │ %8s %8s %8s %8s │ %6s %6s %6s %6s %6s │ %8s %8s │ %s",
+println(io, @sprintf("%4s %5s %5s │ %8s %8s %8s %8s │ %6s %6s %6s %6s %6s │ %8s %8s │ %12s %8s │ %s",
   "p", "iters", "C_op", "ensamb", "setup", "solve", "total", "E_ens", "E_set", "E_sol", "E_it", "E_tot",
-  "pico GiB", "kB/GDL", "núcleos"))
-println(io, "─"^124)
+  "pico GiB", "kB/GDL", "MatMult GB/s", "%STREAM", "núcleos"))
+println(io, "─"^150)
 for i in eachindex(ps)
-  println(io, @sprintf("%4d %5d %5.2f │ %8.3f %8.3f %8.3f %8.3f │ %6.2f %6.2f %6.2f %6.2f %6.2f │ %8.2f %8.1f │ %s",
+  println(io, @sprintf("%4d %5d %5.2f │ %8.3f %8.3f %8.3f %8.3f │ %6.2f %6.2f %6.2f %6.2f %6.2f │ %8.2f %8.1f │ %12.1f %8.0f │ %s",
     ps[i], its[i], copx[i], T["assembly"][i], T["solver_setup"][i], T["solve"][i], total[i],
     eff(T["assembly"])[i], eff(T["solver_setup"])[i], eff(T["solve"])[i], eff(tit)[i], eff(total)[i],
-    hwm[i], col("memory.bytes_per_dof")[i] / 1e3, cores[i]))
+    hwm[i], col("memory.bytes_per_dof")[i] / 1e3, bw_mat[i], pct[i], cores[i]))
 end
 println(io, "\nTiempos en s (máximo entre ranks). E = eficiencia respecto a p = $p0; E_it = del tiempo por iteración.")
 println(io, "C_op = complejidad de operador de GAMG (Σ nnz de todos los niveles / nnz del nivel fino).")
 println(io, "Pico = suma entre ranks de VmHWM; incluye la base de Julia + paquetes (≈ $(round(base[1] / p0; digits=2)) GiB por rank).")
+println(io, "MatMult GB/s = ancho de banda efectivo estimado del SpMV (cota inferior: valores + índices); ",
+        "%STREAM = frente a STREAM Triad con el mismo p ",
+        isempty(stream) ? "(no hay STREAM de $host: lanzar un estudio del caso Stream)." :
+        "en $host ($(stream[1]["run.study"]), $(stream[1]["run.sweep"])).")
 report = String(take!(io))
 print(report)
 
@@ -97,7 +114,23 @@ p_mem = plot(x, hwm; marker=:circle, label="pico total", xticks=xt, ylims=(0, ma
 plot!(p_mem, x, base; marker=:square, label="base Julia + paquetes", ls=:dash)
 plot!(p_mem, x, hwm .- base; marker=:diamond, label="pico − base (problema)")
 
-fig = plot(p_time, p_eff, p_its, p_mem; layout=(2, 2), size=(1300, 900), margin=6Plots.mm,
+# Ancho de banda: p numérico (STREAM tiene sus propios p)
+p_bw = plot(; xlabel="procesos", ylabel="GB/s", title="Ancho de banda de memoria", legend=:topleft,
+  xticks=ps)
+triad = [r["stream.triad_gbs"] for r in stream]
+if !isempty(stream)
+  plot!(p_bw, [r["env.nprocs"] for r in stream], triad; label="STREAM Triad (máquina)", color=:black, ls=:dash)
+end
+plot!(p_bw, ps, bw_mat; marker=:circle, label="MatMult (efectivo)", color=colors[3])
+plot!(p_bw, ps, bw_ksp; marker=:diamond, label="KSPSolve (efectivo)", color=colors[2])
+plot!(p_bw; ylims=(0, 1.15 * maximum(filter(isfinite, [bw_mat; bw_ksp; triad]))))
+
+p_pct = plot(x, pct; marker=:circle, label="", xticks=xt, color=colors[3],
+  ylims=(0, max(110, 1.1 * maximum(filter(isfinite, [pct; 0.0])))),
+  xlabel="procesos / núcleos", ylabel="% de STREAM Triad", title="MatMult frente al techo de memoria")
+hline!(p_pct, [100]; label="", ls=:dot, color=:gray)
+
+fig = plot(p_time, p_eff, p_its, p_mem, p_bw, p_pct; layout=(3, 2), size=(1300, 1300), margin=6Plots.mm,
   plot_title=title, plot_titlefontsize=11)
 outdir = joinpath(default_datadir(), "figures")
 mkpath(outdir)

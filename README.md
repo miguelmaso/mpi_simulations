@@ -19,30 +19,35 @@ mpi_simulations/
 │           ├── Runs.jl           #   registro de ejecuciones e índice
 │           ├── KrylovSolvers.jl  #   near-null space y block size para GAMG
 │           └── PetscDiagnostics.jl  # ksp_view, log de PETSc, residuos
-├── cases/                        # un problema = una carpeta con su Project.toml
-│   └── LinearElasticity/
-│       ├── src/                  #   formulación, solver
-│       ├── run.jl                #   punto de entrada: params → registro
-│       └── debug.jl              #   sin MPI (PartitionedArrays en modo debug)
+├── cases/                        # qué se calcula: una carpeta con su Project.toml por caso
+│   ├── LinearElasticity/
+│   │   ├── src/                  #   formulación, solver
+│   │   ├── run.jl                #   punto de entrada: params → registro
+│   │   └── debug.jl              #   sin MPI (PartitionedArrays en modo debug)
+│   └── Stream/                   # ancho de banda de memoria de la máquina (Copy, Triad)
+│       ├── src/
+│       └── run.jl
 ├── studies/                      # definiciones de estudios (en git): qué se barre y por qué
-│   └── strong_q2_beam.toml       #   parámetros fijos + barridos + hipótesis
+│   ├── strong_q2_beam.toml       #   parámetros fijos + barridos + hipótesis
+│   └── stream_laptop.toml
 ├── tools/                        # programas que no son de un caso; entorno propio (Plots)
 │   ├── sweep.jl                  #   lanzador de estudios
 │   ├── scaling_report.jl         #   tabla y figura de escalado desde el índice
+│   ├── stream_report.jl          #   tabla y figura de STREAM desde el índice
 │   ├── collect_runs.jl           #   regenera el índice
 │   └── mpiexecjl                 #   lanzador de MPI.jl (fuera de git)
 └── data/                         # fuera de git; $MPISIM_DATA para cambiarla (disco local en el clúster)
     ├── runs/
     │   └── 20261203-134458-a3f9/ # run_id = fecha + sufijo aleatorio; sin significado
-    │       ├── run.toml          #   parámetros + entorno
+    │       ├── run.toml          #   parámetros + entorno + máquina
     │       ├── metrics.toml      #   resultados agregados
     │       ├── ranks.csv         #   métricas por rank
+    │       ├── cpus.csv          #   por CPU lógica: tipo, frecuencia, L3, NUMA, núcleo físico
     │       ├── residuals.csv
     │       ├── petsc_log.txt     #   -log_view (etapa "measured")
     │       ├── ksp_view.txt      #   -ksp_view (jerarquía de GAMG)
     │       ├── stdout.log
     │       └── fields/           #   VTK solo si se pide
-    ├── machines/                 # registros de STREAM, red, topología por máquina (próximo paso)
     ├── index/runs.csv            # índice derivado: una fila por ejecución (se regenera)
     └── figures/
 ```
@@ -56,6 +61,10 @@ julia --project=cases/LinearElasticity -e 'using Pkg; Pkg.instantiate()'
 ```
 
 ```bash
+julia --project=cases/Stream -e 'using Pkg; Pkg.instantiate()'
+```
+
+```bash
 julia --project=tools -e 'using Pkg; Pkg.instantiate(); using MPI; MPI.install_mpiexecjl(destdir="tools")'
 ```
 
@@ -65,7 +74,14 @@ julia --project=tools -e 'using Pkg; Pkg.instantiate(); using MPI; MPI.install_m
 julia --project=tools tools/sweep.jl studies/strong_q2_beam.toml
 ```
 
-Prueba rápida: añadir `--set nprocs=[1,2] --set cells=[48,6,6] --study prueba`. El informe de un
+Ancho de banda de la máquina (una vez por máquina, con el mismo perfil de energía que los demás
+estudios; el informe de escalado usa el último barrido):
+
+```bash
+julia --project=tools tools/sweep.jl studies/stream_laptop.toml
+```
+
+Prueba rápida de un estudio: añadir `--set nprocs=[1,2] --set cells=[48,6,6] --study prueba`. El informe de un
 estudio ya ejecutado se rehace con `julia --project=tools tools/scaling_report.jl <estudio>`.
 
 ## Flujo

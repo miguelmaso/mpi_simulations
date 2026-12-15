@@ -224,6 +224,7 @@ function main(ranks, parts; kwargs...)
       d = read_petsc_diagnostics(rundir; residuals=solver_info.residuals)
       haskey(d, "pc") && (metrics["solver"]["pc"] = d["pc"])
       haskey(d, "petsc") && (metrics["petsc"] = d["petsc"])
+      haskey(d, "bandwidth") && (metrics["bandwidth"] = d["bandwidth"])
       haskey(d, "petsc_matrices_bytes") && (metrics["memory"]["petsc_matrices_bytes"] = d["petsc_matrices_bytes"])
     end
     write_run(rundir; run, metrics, ranks=cols,

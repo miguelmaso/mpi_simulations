@@ -6,6 +6,7 @@ Registro de ejecuciones: cada ejecución escribe su propia carpeta `data/runs/<r
       run.toml       parámetros y entorno: qué se ejecutó, dónde y con qué código
       metrics.toml   resultados agregados entre ranks (tiempos, memoria, solver, precisión)
       ranks.csv      métricas por rank (CPU, tipo de núcleo, GDL, memoria por fase)
+      cpus.csv       máquina, por CPU lógica: tipo de núcleo, frecuencia, L3, nodo NUMA, núcleo físico
       Manifest.toml  copia del entorno de Julia
       code.diff      cambios sin commit (solo si los había)
       stdout.log     salida del proceso (la escribe el lanzador, no este módulo)
@@ -24,8 +25,9 @@ using Random: randstring
 using SHA: sha1
 using TOML
 
-export new_run_id, default_datadir, run_dir, proc_memory, cpu_info, git_info, aggregate,
-       core_summary, write_run, write_csv, collect_runs, read_index
+export new_run_id, default_datadir, run_dir, proc_memory, cpu_info, cpu_details, git_info,
+       aggregate, core_summary, write_run, write_csv, read_csv, collect_runs, read_index,
+       machine_info
 
 # ---------------------------------------------------------------------------
 # Identificadores y rutas
@@ -79,6 +81,7 @@ function parse_cpulist(s::AbstractString)
   cpus
 end
 
+readstr(path) = isfile(path) ? String(strip(read(path, String))) : ""
 readint(path, default=-1) = isfile(path) ? something(tryparse(Int, strip(read(path, String))), default) : default
 
 """
@@ -108,15 +111,33 @@ function cpu_info()
     cur = parse(Int, fields[37])
   end
   cpu = length(allowed) == 1 ? allowed[1] : cur
+  d = cpu_details(cpu)
+  (; cpu, n_allowed=length(allowed), d.core_type, d.max_mhz, d.l3_id)
+end
+
+"""
+    cpu_details(cpu) -> NamedTuple
+
+Propiedades de una CPU lógica según sysfs: `core_type` (código de `CORE_TYPES`), `max_mhz`,
+`l3_id`, `numa_node`, `package` y `core_id` (núcleo físico; dos CPUs lógicas con el mismo
+`(package, core_id)` son hilos SMT del mismo núcleo).
+"""
+function cpu_details(cpu)
   core_type = 0
   for (code, dev) in ((1, "cpu_core"), (2, "cpu_atom"))
     f = "/sys/devices/$dev/cpus"
     isfile(f) && cpu in parse_cpulist(read(f, String)) && (core_type = code)
   end
   base = "/sys/devices/system/cpu/cpu$cpu"
-  max_mhz = readint("$base/cpufreq/cpuinfo_max_freq") ÷ 1000
-  l3_id = readint("$base/cache/index3/id")
-  (; cpu, n_allowed=length(allowed), core_type, max_mhz, l3_id)
+  numa_node = -1
+  for d in (isdir("/sys/devices/system/node") ? readdir("/sys/devices/system/node") : String[])
+    m = match(r"^node(\d+)$", d)
+    m === nothing && continue
+    cpu in parse_cpulist(read("/sys/devices/system/node/$d/cpulist", String)) && (numa_node = parse(Int, m[1]))
+  end
+  (; core_type, max_mhz=readint("$base/cpufreq/cpuinfo_max_freq") ÷ 1000,
+     l3_id=readint("$base/cache/index3/id"), numa_node,
+     package=readint("$base/topology/physical_package_id"), core_id=readint("$base/topology/core_id"))
 end
 
 """
@@ -182,6 +203,9 @@ Escribe el registro de una ejecución en `dir`:
 - `ranks`: tabla por rank, `Dict(columna => vector)` → `ranks.csv`;
 - `manifest`: ruta del `Manifest.toml` a copiar (su SHA-1 va a `run.toml` en `code.manifest_sha1`);
 - `diff`: cambios sin commit → `code.diff`.
+
+Añade la descripción de la máquina de este proceso (`machine_info`): sección `[machine]` de
+`run.toml` y `cpus.csv`.
 """
 function write_run(dir; run, metrics, ranks, manifest=nothing, diff="")
   mkpath(dir)
@@ -190,11 +214,54 @@ function write_run(dir; run, metrics, ranks, manifest=nothing, diff="")
     cp(manifest, joinpath(dir, "Manifest.toml"); force=true)
     get!(run, "code", Dict{String,Any}())["manifest_sha1"] = bytes2hex(open(sha1, manifest))
   end
+  if isfile("/proc/cpuinfo")
+    machine, cpus = machine_info()
+    run["machine"] = tomlify(machine)
+    write_csv(joinpath(dir, "cpus.csv"), cpus; first=["cpu"])
+  end
   open(io -> TOML.print(io, run; sorted=true), joinpath(dir, "run.toml"), "w")
   open(io -> TOML.print(io, tomlify(metrics); sorted=true), joinpath(dir, "metrics.toml"), "w")
   isempty(diff) || write(joinpath(dir, "code.diff"), diff)
   write_csv(joinpath(dir, "ranks.csv"), ranks)
   return dir
+end
+
+# ---------------------------------------------------------------------------
+# Máquina
+# ---------------------------------------------------------------------------
+
+"""
+    machine_info() -> (machine::Dict, cpus::Dict(columna => vector))
+
+Descripción de la máquina para la sección `[machine]` de `run.toml`: host, modelo de CPU, CPUs lógicas, núcleos
+físicos, memoria, nodos NUMA, dominios L3, resumen de núcleos y perfil de energía. Y la tabla por CPU lógica para
+`cpus.csv` (tipo, frecuencia máxima, L3, nodo NUMA, núcleo físico).
+"""
+function machine_info()
+  model = ""
+  for l in eachline("/proc/cpuinfo")
+    startswith(l, "model name") && (model = strip(split(l, ':'; limit=2)[2]); break)
+  end
+  mem = 0
+  for l in eachline("/proc/meminfo")
+    startswith(l, "MemTotal:") && (mem = 1024 * parse(Int, split(l)[2]); break)
+  end
+  ids = parse_cpulist(read("/sys/devices/system/cpu/online", String))
+  det = [cpu_details(c) for c in ids]
+  cpus = Dict("cpu" => ids, "core_type" => [d.core_type for d in det],
+              "max_mhz" => [d.max_mhz for d in det], "l3_id" => [d.l3_id for d in det],
+              "numa_node" => [d.numa_node for d in det], "package" => [d.package for d in det],
+              "core_id" => [d.core_id for d in det])
+  phys = unique(zip(cpus["package"], cpus["core_id"]))
+  machine = Dict("host" => gethostname(), "cpu_model" => model, "logical_cpus" => length(ids),
+                 "physical_cores" => length(phys), "memory_bytes" => mem,
+                 "numa_nodes" => length(unique(cpus["numa_node"])),
+                 "l3_domains" => length(unique(cpus["l3_id"])),
+                 "cores" => core_summary(cpus["core_type"], cpus["max_mhz"]),
+                 # Perfil de energía al medir: "low-power" puede dividir por 3 el ancho de banda
+                 "power_profile" => readstr("/sys/firmware/acpi/platform_profile"),
+                 "cpu_governor" => readstr("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"))
+  machine, cpus
 end
 
 # ---------------------------------------------------------------------------

@@ -114,14 +114,14 @@ y de `-log_view` como texto.
   tres es (`error_kind`).
 
 ### H. Ancho de banda y comunicación
-- **De la máquina** (registro aparte, una vez por máquina, nodo y configuración): STREAM Triad
+- **De la máquina** (estudio propio, una vez por máquina, nodo y configuración): STREAM Triad
   frente al número de procesos y al reparto; latencia y ancho de banda de MPI punto a punto;
   `Allreduce` frente al número de ranks y de nodos.
 - **De cada ejecución:**
   - *Ancho de banda efectivo del solve*, estimado como `iterations × bytes_por_iteración / t_solve`,
     con `bytes_por_iteración` ≈ bytes de la matriz (y de los niveles AMG, ponderados por la
-    complejidad de operador) + vectores. Comparado con STREAM, da el **% del techo de memoria**:
-    responde a "¿el solve ya está limitado por el ancho de banda?".
+    complejidad de operador) + vectores. Comparado con STREAM, da el **% del techo de memoria**
+    (Triad × 4/3, por el *write-allocate*; ver §6): responde a "¿el solve ya está limitado por el ancho de banda?".
   - De `-log_view`: Mflop/s, mensajes y longitud de mensajes de `MatMult` y `PCApply`. Dan la
     intensidad aritmética y el volumen de comunicación, que es el dato para decidir sobre la red del
     clúster.
@@ -192,7 +192,7 @@ Encaja con las tareas 4 y 9 del corto plazo del plan.
 2. **`collect_runs` + migración** de los 4 barridos. Rehacer `scaling.png` desde el índice, con
    iteraciones, tiempo por iteración y zonas P/E.
 3. **Partición (C) y `-log_view`/`-ksp_view` (E, F, H).**
-4. **STREAM como registro de máquina** y gráfico del ancho de banda efectivo frente a STREAM.
+4. **STREAM** como un caso más y gráfico del ancho de banda efectivo frente a STREAM.
 5. **Solución manufacturada (G)** y gráficos error–GDL, error–memoria y error–tiempo.
 6. Lanzador de estudios con TOML.
 
@@ -222,3 +222,31 @@ Reorganización (4-dic-2026): la estructura de carpetas es ya la del README del 
 `tools/sweep.jl` lanza estudios declarados en `studies/*.toml` y sustituye a `strong_scaling.sh`
 (paso 6 de §5). Cada entorno (caso, tools) usa el paquete vía `[sources]` en su `Project.toml`.
 Las rutas de los párrafos anteriores son las de antes de la reorganización.
+
+Paso 4 (4-dic-2026, reorganizado el 15-dic): STREAM es un caso más (`cases/Stream`) con su estudio
+(`studies/stream_laptop.toml`), y cada número de procesos es una ejecución en `data/runs/`. Todas las
+ejecuciones guardan la máquina y el perfil de energía (`[machine]` en `run.toml`, y `cpus.csv`). **El
+perfil de energía importa:** en `low-power`, Triad con p = 1 da ~13 GB/s en lugar de ~41. Las cifras
+siguientes son del barrido 20261215-123619, en `performance`; coinciden con las del 4-dic.
+Cada ejecución con PETSc guarda `bandwidth.matmult_gbs` y `bandwidth.ksp_solve_gbs`:
+ancho de banda efectivo estimado a partir de los Mflop/s de PETSc, a 8 B/flop (8 B de valor + 8 B
+de índice por cada 2 flops), así que es una cota inferior. El informe de escalado compara esa cifra
+con el último barrido de STREAM de la misma máquina (panel y columna %STREAM). En el portátil, Triad
+satura en ~78 GB/s con 4 procesos (P) y llega a 85 GB/s con 16. Los núcleos LP-E (CPU 12–15) no
+tienen L3.
+STREAM cuenta solo los bytes del programa. En una CPU normal, cada escritura obliga a leer antes la
+línea de caché (*write-allocate*), así que el bus mueve 24 B por elemento en Copy (no 16) y 32 B en
+Triad (no 24). Con esa corrección los dos kernels difieren menos del 6 %, lo que apoya la hipótesis: ~104
+GB/s con p = 4 y ~109 GB/s con p = 12. No está comprobado con contadores hardware.
+Lectura de `strong_q2_beam` (barrido 20261204-154254), con el MatMult efectivo (cota inferior):
+
+| p | % de Triad (%STREAM del informe) | % del bus (Triad × 4/3) |
+|---|---|---|
+| 1 | 64 | 48 |
+| 4 | 92 | 69 |
+| 8 | 100 | 75 |
+| 12 | 114 | 85 |
+
+El SpMV casi solo lee, por eso puede pasar del 100 % de Triad: no hay error, y Triad sin corregir no
+es el techo. El solve se acerca al límite de memoria al crecer p, pero con p = 4 aún queda margen;
+la caída de eficiencia a partir de ahí se debe también a los núcleos E, más lentos.

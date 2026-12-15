@@ -182,10 +182,30 @@ function write_petsc_diagnostics(ksp, dir)
 end
 
 """
+    effective_bandwidth(events) -> Dict
+
+Ancho de banda de memoria efectivo (GB/s, agregado entre ranks) estimado a partir de los Mflop/s
+de PETSc. Un producto matriz-vector AIJ hace 2 flops por nnz y lee al menos el valor (8 B) y el
+índice de columna (`sizeof(PetscInt)`) de cada nnz: `bytes_per_flop = (8 + sizeof(PetscInt)) / 2`.
+Ignora vectores y punteros de fila, así que es una **cota inferior** del tráfico real. Se aplica a
+`MatMult` (el SpMV puro) y a `KSPSolve` (dominado por SpMV: suavizadores, residuos, MatMult).
+Comparar con STREAM Triad dice si el solve ya está limitado por la memoria.
+"""
+function effective_bandwidth(events)
+  bpf = (8 + sizeof(PETSC.PetscInt)) / 2
+  out = Dict{String,Any}("bytes_per_flop" => bpf)
+  for (ev, key) in (("MatMult", "matmult_gbs"), ("KSPSolve", "ksp_solve_gbs"))
+    haskey(events, ev) && (out[key] = events[ev]["mflops"] * 1e6 * bpf / 1e9)
+  end
+  out
+end
+
+"""
     read_petsc_diagnostics(dir; residuals=Float64[]) -> Dict
 
 Lee `ksp_view.txt` y `petsc_log.txt` de `dir` y devuelve las métricas para `metrics.toml`:
-`"pc"` (jerarquía de GAMG), `"petsc"` (eventos) y `"petsc_matrices_bytes"` (memoria estimada de
+`"pc"` (jerarquía de GAMG), `"petsc"` (eventos), `"bandwidth"` (ancho de banda efectivo, ver
+[`effective_bandwidth`](@ref)) y `"petsc_matrices_bytes"` (memoria estimada de
 todas las matrices de la jerarquía: AIJ con PetscInt de 8 B, 8 B valor + 8 B columna por nnz +
 punteros de fila). Con `residuals`, escribe también `residuals.csv`.
 """
@@ -198,7 +218,11 @@ function read_petsc_diagnostics(dir; residuals=Float64[])
     haskey(pc, "level_nnz") &&
       (out["petsc_matrices_bytes"] = 16 * sum(pc["level_nnz"]) + 8 * sum(pc["level_rows"]))
   end
-  isfile(f_log) && (out["petsc"] = parse_log_view(read(f_log, String)))
+  if isfile(f_log)
+    ev = parse_log_view(read(f_log, String))
+    out["petsc"] = ev
+    out["bandwidth"] = effective_bandwidth(ev)
+  end
   isempty(residuals) || write_csv(joinpath(dir, "residuals.csv"),
     Dict("iteration" => collect(0:length(residuals)-1), "residual" => residuals); first=["iteration"])
   out

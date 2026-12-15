@@ -24,8 +24,9 @@ using Libdl: dlsym
 
 include("Runs.jl")
 using .Runs
-export Runs, new_run_id, default_datadir, run_dir, proc_memory, cpu_info, git_info, aggregate,
-       core_summary, write_run, write_csv, collect_runs, read_index
+export Runs, new_run_id, default_datadir, run_dir, proc_memory, cpu_info, cpu_details, git_info,
+       aggregate, core_summary, write_run, write_csv, read_csv, collect_runs, read_index,
+       machine_info
 
 include("KrylovSolvers.jl")
 export near_nullspace, petsc_nullspace, ksp_setup
