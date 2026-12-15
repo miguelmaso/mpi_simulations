@@ -8,7 +8,7 @@
 #
 # Formato del estudio (ver studies/):
 #   study, description, hypothesis           nombre, qué y por qué
-#   report, reference                        no se usan aquí: son para report.jl
+#   report                                   gráficos; no se usa aquí, es para report.jl
 #   [case]    path, script                    caso a ejecutar (rutas relativas a la raíz del repo)
 #   [launch]  mpiexec, args, threads          cómo se lanza cada ejecución
 #   [fixed]   parámetros comunes              → opciones del script: clave = valor → --clave valor

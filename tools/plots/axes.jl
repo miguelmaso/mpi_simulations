@@ -6,7 +6,7 @@ default(mswidth=0, lw=2)
 const COLORS = let c = palette(:default)
   Dict("assembly" => c[1], "solver_setup" => c[2], "solve" => c[3], "rest" => :gray70,
        "total" => :black, "problem" => c[3], "base" => c[2], "hwm" => c[1],
-       "triad" => c[4], "copy" => c[5], "matmult" => c[3], "ksp" => c[2], "reference" => :black)
+       "triad" => c[4], "copy" => c[5], "matmult" => c[3], "ksp" => c[2])
 end
 
 """

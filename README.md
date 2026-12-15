@@ -81,7 +81,7 @@ julia --project=tools tools/report.jl studies/strong_q2_beam.toml    # tabla y f
 ```
 
 Ancho de banda de la máquina (una vez por máquina, con el mismo perfil de energía que los demás
-estudios; los que lo declaran en `reference` se comparan con su último barrido):
+estudios):
 
 ```bash
 julia --project=tools tools/sweep.jl studies/stream_laptop.toml
@@ -112,7 +112,7 @@ Para el informe de un barrido concreto, añadir a `report.jl` el identificador q
 | ¿Importa la partición? | Interfaz y desequilibrio frente a tiempo de ensamblado y solve |
 | ¿En qué se va la memoria? | bytes/GDL por fase y orden, con la línea de 15 kB/GDL |
 | ¿Hasta qué tamaño cabe? | Pico frente a GDL, con capacidad del portátil, el nodo y el clúster |
-| ¿Está limitado por memoria? | Ancho de banda efectivo del solve frente a STREAM; roofline |
+| ¿Está limitado por memoria? | Ancho de banda efectivo del solve, junto al informe de STREAM; roofline |
 | ¿Qué discretización conviene? | Error frente a GDL, memoria y tiempo, con el frente de Pareto |
 | ¿Qué necesito para un error dado? | Memoria y tiempo para err = 1e-2…1e-4, por orden |
 | ¿El solver es robusto? | Residuo, iteraciones frente a GDL y orden, complejidad de operador |

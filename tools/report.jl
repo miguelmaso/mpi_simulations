@@ -5,7 +5,6 @@
 #
 # Del estudio usa:
 #   report = ["time", "memory"]       gráficos (los disponibles, en plots/panels.jl)
-#   reference = "stream_laptop"       opcional: estudio de STREAM con el que comparar
 #
 # Aquí se eligen los datos y se compone; cómo se dibuja cada gráfico está en plots/.
 # Guarda data/figures/<estudio>__<barrido>.{png,txt}. No lanza nada: para eso, sweep.jl.
@@ -44,11 +43,7 @@ rows = sweep_rows(index, sweep)
 isempty(rows) && error("no hay ejecuciones de $(spec["study"])" * (isempty(sweep) ? "" : ", barrido $sweep"))
 study = rows[1]["run.study"]
 host = rows[1]["env.host"]
-ref_study = get(spec, "reference", "")
-ref_rows = filter(r -> r["env.host"] == host, of_study(ref_study))
-ref_sweep = last_sweep(ref_rows)
-reference = sweep_rows(ref_rows, ref_sweep)
-d = (; rows, ps=[r["env.nprocs"] for r in rows], last_core=last_core.(rows), reference)
+d = (; rows, ps=[r["env.nprocs"] for r in rows], last_core=last_core.(rows))
 
 panels = [PANELS[n](d) for n in names]
 
@@ -74,10 +69,6 @@ foreach((l, r) -> println(io, l, " │ ", r["cpu.summary"]), lines, rows)
 println(io)
 foreach(n -> println(io, n), unique(p.note for p in panels))
 println(io, "Perfil de energía: $(join(profiles(rows), ", ")).")
-if !isempty(ref_study)
-  println(io, isempty(reference) ? "Referencia: no hay ejecuciones de $ref_study en $host." :
-    "Referencia: $ref_study, $ref_sweep; perfil de energía: $(join(profiles(reference), ", ")).")
-end
 report = String(take!(io))
 print(report)
 

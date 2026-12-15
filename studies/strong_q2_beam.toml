@@ -4,7 +4,6 @@ hypothesis = """
 La eficiencia cae a partir de p = 4 porque los ranks pasan a núcleos E (más lentos) y el ancho de
 banda de memoria se satura; las iteraciones de GAMG cambian con la partición."""
 report = ["time", "efficiency", "iterations", "memory", "bandwidth"]  # ver tools/plots/panels.jl
-reference = "stream_laptop"     # estudio de STREAM con el que se compara el ancho de banda
 
 [case]
 path = "cases/LinearElasticity"

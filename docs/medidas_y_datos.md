@@ -230,18 +230,19 @@ perfil de energía importa:** en `low-power`, Triad con p = 1 da ~13 GB/s en lug
 siguientes son del barrido 20261215-123619, en `performance`; coinciden con las del 4-dic.
 Cada ejecución con PETSc guarda `bandwidth.matmult_gbs` y `bandwidth.ksp_solve_gbs`:
 ancho de banda efectivo estimado a partir de los Mflop/s de PETSc, a 8 B/flop (8 B de valor + 8 B
-de índice por cada 2 flops), así que es una cota inferior. El informe de escalado compara esa cifra
-con el último barrido del estudio de STREAM que declara `reference`, en la misma máquina (columna
-`% Triad`). En el portátil, Triad
+de índice por cada 2 flops), así que es una cota inferior. El informe del estudio da
+esa cifra; para saber si está cerca del límite, se lee junto al informe de STREAM de la misma máquina
+en las mismas condiciones. En el portátil, Triad
 satura en ~78 GB/s con 4 procesos (P) y llega a 85 GB/s con 16. Los núcleos LP-E (CPU 12–15) no
 tienen L3.
 STREAM cuenta solo los bytes del programa. En una CPU normal, cada escritura obliga a leer antes la
 línea de caché (*write-allocate*), así que el bus mueve 24 B por elemento en Copy (no 16) y 32 B en
 Triad (no 24). Con esa corrección los dos kernels difieren menos del 6 %, lo que apoya la hipótesis: ~104
 GB/s con p = 4 y ~109 GB/s con p = 12. No está comprobado con contadores hardware.
-Lectura de `strong_q2_beam` (barrido 20261204-154254), con el MatMult efectivo (cota inferior):
+Lectura de `strong_q2_beam` (barrido 20261204-154254, perfil de energía sin registrar), dividiendo su
+MatMult efectivo (cota inferior) entre el Triad del barrido 20261215-123619:
 
-| p | % de Triad (columna `% Triad`) | % del bus (Triad × 4/3) |
+| p | % de Triad | % del bus (Triad × 4/3) |
 |---|---|---|
 | 1 | 64 | 48 |
 | 4 | 92 | 69 |

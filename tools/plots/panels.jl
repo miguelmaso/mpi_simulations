@@ -2,7 +2,7 @@
 # su figura y las columnas que aporta a la tabla.
 #
 #   d.rows        filas del índice, una por p       d.ps         número de procesos
-#   d.last_core   núcleo que se añade con cada p    d.reference  filas del estudio de referencia
+#   d.last_core   núcleo que se añade con cada p
 #
 # Gráfico nuevo: escribir `panel_x(d) -> (; plot, columns, note)` y añadirlo a PANELS.
 include("axes.jl")
@@ -80,23 +80,15 @@ function bandwidth_panel(d; per_process)
   scale(v, ps) = per_process ? v ./ ps : v
   series = [(scale(column(d.rows, k), d.ps), name, c, m) for (k, name, c, m) in BANDWIDTHS if has(d.rows, k)]
   isempty(series) && error("el estudio no tiene medidas de ancho de banda")
-  ref_ps = [r["env.nprocs"] for r in d.reference]
-  ref = scale(column(d.reference, "stream.triad_gbs"), ref_ps)
-  shown = minimum(d.ps) .<= ref_ps .<= maximum(d.ps)
   plt = procs_plot(d; ylabel=per_process ? "GB/s por proceso" : "GB/s",
                    title="Ancho de banda de memoria" * (per_process ? " por proceso" : ""),
-                   ymax=peak(first.(series)..., ref[shown]), legend=per_process ? :topright : :bottomright)
-  any(shown) && plot!(plt, ref_ps[shown], ref[shown]; label="Triad (referencia)", ls=:dash, color=COLORS["reference"])
+                   ymax=peak(first.(series)...), legend=per_process ? :topright : :bottomright)
   for (v, name, c, m) in series
     plot!(plt, d.ps, v; label=name, marker=m, color=COLORS[c])
   end
-  columns = Pair{String,Vector{Float64}}[name * (per_process ? "/p" : " GB/s") => v for (v, name, _, _) in series]
-  if !per_process && !isempty(ref) && has(d.rows, "bandwidth.matmult_gbs")
-    triad = Dict(zip(ref_ps, ref))
-    push!(columns, "% Triad" => 100 .* column(d.rows, "bandwidth.matmult_gbs") ./ [get(triad, p, NaN) for p in d.ps])
-  end
+  columns = [name * (per_process ? "/p" : " GB/s") => v for (v, name, _, _) in series]
   note = has(d.rows, "bandwidth.matmult_gbs") ?
-    "MatMult, KSPSolve = ancho de banda efectivo estimado (cota inferior: valores + índices); % Triad = MatMult / Triad." :
+    "MatMult, KSPSolve = ancho de banda efectivo estimado (cota inferior: valores + índices)." :
     "Bytes contados como en STREAM, sin write-allocate: el bus mueve más (ver docs/medidas_y_datos.md)."
   (; plot=plt, columns, note)
 end
