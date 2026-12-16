@@ -2,7 +2,7 @@
 Elasticidad lineal distribuida, ensamblada con los kernels compilados de HyperFEMKernels.
 
 Mismo problema, malla, espacios y solver que `cases/LinearElasticity`: solo cambia el ensamblaje
-(`KernelAssembly.jl`).
+(paquete `HyperFEMKernelsGridapDistributedExt`).
 
 Problema: viga en voladizo 3D (L × B × H) empotrada en x = 0 y con una
 tracción uniforme vertical en la cara x = L. Se compara la flecha media en
@@ -17,14 +17,12 @@ using PartitionedArrays
 using GridapPETSc
 using GridapPETSc: PETSC, @check_error_code
 using HyperFEMKernels
-using SparseArrays: SparseMatrixCSC, nonzeros, nzrange, rowvals
+using HyperFEMKernelsGridapDistributedExt   # AffineKernelOperator con espacios distribuidos
 using MPI
 using Dates: now
 using HyperFEMDistributed     # registro de ejecuciones, near-null space, diagnóstico de PETSc
 
 export main, main_mpi, warmup_mpi
-
-include("KernelAssembly.jl")
 
 
 # ---------------------------------------------------------------------------
@@ -106,18 +104,13 @@ function main(ranks, parts; kwargs...)
 
   degree = 2 * p.order
   traction = VectorValue(0.0, 0.0, -p.q)
-  # Triangulaciones con las celdas fantasma (ver KernelAssembly.jl); cada rank escribe sus formas
-  Ωg = Triangulation(GridapDistributed.with_ghost, model)
-  Γg = BoundaryTriangulation(GridapDistributed.with_ghost, model; tags="tip")
-  forms = map(local_views(Ωg), local_views(Γg)) do Ωh, Γh
-    dΩ = Measure(Ωh, degree)
-    dΓ = Measure(Γh, degree)
-    a(u, v) = ∫(ε(v) ⊙ (σ ∘ ε(u))) * dΩ
-    l(v) = ∫(v ⋅ traction) * dΓ
-    a, (num_cells(Γh) == 0 ? nothing : l)        # sin caras cargadas no hay vector que compilar
-  end
+  # Con las celdas fantasma: cada rank ensambla completas las filas de sus GDL, sin comunicar
+  dΩg = Measure(Triangulation(GridapDistributed.with_ghost, model), degree)
+  dΓg = Measure(BoundaryTriangulation(GridapDistributed.with_ghost, model; tags="tip"), degree)
+  a(u, v) = ∫(ε(v) ⊙ (σ ∘ ε(u))) * dΩg
+  l(v) = ∫(v ⋅ traction) * dΓg
   use_general_cells(p.general_cells)
-  A, b, seconds = assemble_with_kernels(forms, U, V)
+  A, b, seconds = assemble(a, l, U, V)
   stop!("assembly")
   mstats = matrix_stats(A)
 
@@ -164,8 +157,8 @@ function main(ranks, parts; kwargs...)
         ms.owned_dofs, ms.ghost_dofs, ms.nnz_storage, ms.nnz_owned, last(proc_memory()), rss...]
   end
   gathered = gather(per_rank)
-  steps = (:operator, :allocate, :fill, :extract)          # pasos del ensamblaje
-  step_seconds = gather(map(s -> Float64[s[k] for k in steps], seconds))
+  steps = keys(seconds)                      # pasos del ensamblaje
+  step_seconds = gather(map(_ -> collect(values(seconds)), ranks))
 
   map_main(gathered, step_seconds) do g, ss
     cols = Dict(f => [g[r][i] for r in 1:length(g)] for (i, f) in enumerate(rank_fields))
@@ -251,6 +244,35 @@ end
 
 "Nombre ASCII de un parámetro para el registro (claves fáciles de escribir): ν → nu."
 ascii_key(k::Symbol) = k === :ν ? "nu" : String(k)
+
+# ---------------------------------------------------------------------------
+# Ensamblaje
+# ---------------------------------------------------------------------------
+"""
+Matriz y vector con los kernels compilados, y segundos de cada paso en este proceso: `operator` (kernels y patrón
+disperso), `allocate` (reservar la matriz) y `assemble`, el único que se repite al reensamblar.
+"""
+function assemble(a, l, U, V)
+  t_operator = @elapsed op = AffineKernelOperator(a, l, U, V)
+  map(HyperFEMKernels.work_summary(op)) do w
+    isempty(w.fallback) || error("HyperFEMKernels deja partes de la forma a Gridap: $(w.fallback)")
+  end
+  t_allocate = @elapsed (A, b) = allocate_matrix_and_vector(op)
+  t_assemble = @elapsed assemble_matrix_and_vector!(A, b, op)
+  A, b, (; operator=t_operator, allocate=t_allocate, assemble=t_assemble)
+end
+
+"""
+Con `true` desactiva los atajos de HyperFEMKernels para celdas que son copias trasladadas (una sola matriz
+elemental para todas) o afines (geometría una vez por celda). Da el mismo resultado con el coste de ensamblaje
+de una malla distorsionada. Se lee al construir el operador.
+"""
+function use_general_cells(on)
+  for k in ("HFK_UNIFORM_CELLS", "HFK_AFFINE_GEOMETRY")
+    ENV[k] = on ? "0" : "1"
+  end
+  HyperFEMKernels.read_env_settings!()
+end
 
 # ---------------------------------------------------------------------------
 # Resolución del sistema lineal

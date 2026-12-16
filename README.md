@@ -14,6 +14,9 @@ mpi_simulations/
 ├── PLAN.md
 ├── docs/                         # notas, informes de cada fase (con las figuras que citan)
 ├── packages/
+│   ├── HyperFEMKernelsGridapDistributedExt/  # prototipo de extensión de HyperFEMKernels
+│   │   ├── src/
+│   │   └── test/
 │   └── HyperFEMDistributed/      # código que importan los casos (paquete, extensiones: por decidir)
 │       └── src/
 │           ├── Runs.jl           #   registro de ejecuciones
@@ -25,9 +28,8 @@ mpi_simulations/
 │   │   ├── run.jl                #   punto de entrada: params → registro
 │   │   └── debug.jl              #   sin MPI (PartitionedArrays en modo debug)
 │   ├── LinearElasticityKernels/  # la misma viga, ensamblada con HyperFEMKernels
-│   │   ├── src/                  #   KernelAssembly.jl: reparto entre ranks
-│   │   ├── run.jl
-│   │   └── check.jl              #   compara matriz y vector con los de Gridap
+│   │   ├── src/
+│   │   └── run.jl
 │   └── Stream/                   # ancho de banda de memoria de la máquina (Copy, Triad)
 │       ├── src/
 │       └── run.jl

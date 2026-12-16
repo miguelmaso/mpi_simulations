@@ -1,0 +1,26 @@
+name = "HyperFEMKernelsGridapDistributedExt"
+uuid = "46c2a4ce-be27-4466-9a5b-45c03a613487"
+version = "0.1.0"
+authors = ["miguelmaso"]
+
+[deps]
+Gridap = "56d4f2e9-7ea1-5844-9cf6-b9c51ca7ce8e"
+GridapDistributed = "f9701e48-63b3-45aa-9a63-9bc6c271f355"
+HyperFEMKernels = "c52e38e0-a033-47df-8a03-a6c4ac881830"
+PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
+SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
+
+[compat]
+Gridap = "0.20.12"
+GridapDistributed = "0.4.18"
+HyperFEMKernels = "0.3.1"
+PartitionedArrays = "0.3.5"
+SparseArrays = "1.12"
+julia = "1.12"
+
+[extras]
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["LinearAlgebra", "Test"]

@@ -33,14 +33,14 @@ end
 
 "Pasos del ensamblaje con HyperFEMKernels (máximo entre ranks)."
 function panel_assembly_steps(d)
-  steps = ["operator" => "operador y patrón", "allocate" => "reservar matriz", "fill" => "integrar", "extract" => "extraer filas"]
+  steps = ["operator" => "operador y patrón", "allocate" => "reservar matriz", "assemble" => "ensamblar"]
   T = [column(d.rows, "time.assembly_steps.$k") for (k, _) in steps]
   plt = procs_plot(d; ylabel="tiempo [s]", title="Pasos del ensamblaje", ymax=peak(sum(T)), legend=:topright)
   for k in length(T):-1:1
     bar!(plt, d.ps, sum(T[1:k]); label=last(steps[k]), bar_width=bar_widths(d.ps), lw=0)
   end
-  (; plot=plt, columns=["operador s" => T[1], "reservar s" => T[2], "integrar s" => T[3], "extraer s" => T[4]],
-     note="Al reensamblar solo se repiten integrar y extraer.")
+  (; plot=plt, columns=["operador s" => T[1], "reservar s" => T[2], "ensamblar s" => T[3]],
+     note="Al reensamblar solo se repite el paso «ensamblar».")
 end
 
 "Eficiencia del escalado fuerte respecto al menor p."
