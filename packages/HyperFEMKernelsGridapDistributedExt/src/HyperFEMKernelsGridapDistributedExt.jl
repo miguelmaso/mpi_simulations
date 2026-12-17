@@ -1,26 +1,27 @@
 """
-Distributed `AffineKernelOperator`: HyperFEMKernels on GridapDistributed spaces.
+Distributed `KernelOperator` and `AffineKernelOperator`: HyperFEMKernels on GridapDistributed spaces.
 
 Prototype of a package extension of HyperFEMKernels (`ext/HyperFEMKernelsGridapDistributedExt.jl`, triggered by
 GridapDistributed and PartitionedArrays). Until it is moved there it is type piracy on purpose: it only adds methods
 to functions of HyperFEMKernels and Gridap for types of GridapDistributed, and exports nothing.
 
-Every part compiles and assembles its owned cells AND its layer of ghost cells with the shared-memory engine, and
-keeps the rows of its own dofs, which are then complete (the `FullyAssembledRows` strategy of GridapDistributed): an
-assembly does not communicate. The price is that the ghost cells are integrated more than once. So the measures of the
-forms must be built on triangulations with ghost cells, which is checked when the operator is built:
+The forms are those of Gridap, on the same measures (owned cells only). Every part compiles and assembles its cells with
+the shared-memory engine; the rows it computes for dofs of other parts are sent to their owners, which add them (the
+`SubAssembledRows` strategy of GridapDistributed). The structure of those rows is exchanged once, when the operator is
+built; an assembly only sends values.
 
-    Ω = Triangulation(GridapDistributed.with_ghost, model)
-    Γ = BoundaryTriangulation(GridapDistributed.with_ghost, model; tags="load")
-    dΩ, dΓ = Measure(Ω, 2), Measure(Γ, 2)
+    dΩ = Measure(Triangulation(model), 2)
     op = AffineKernelOperator(a, l, U, V)              # a(u, v), l(v) as for `AffineFEOperator`
     A, b = allocate_matrix_and_vector(op)              # PSparseMatrix, PVector
     assemble_matrix_and_vector!(A, b, op)
+
+    op = KernelOperator(res, jac, U, V)                # res(u, v), jac(u, du, v) as for `FEOperator`
+    residual!(b, op, x); jacobian!(A, op, x)           # a `NonlinearOperator` of Gridap
 """
 module HyperFEMKernelsGridapDistributedExt
 
 using HyperFEMKernels
-using HyperFEMKernels: check_arity, forms, same_pattern, sparsity_pattern, update, work_summary
+using HyperFEMKernels: check_arity, forms, same_pattern, sparsity_pattern, update, value_type, work_summary
 using Gridap
 using Gridap.Algebra, Gridap.CellData, Gridap.FESpaces, Gridap.Geometry
 using GridapDistributed
@@ -34,38 +35,36 @@ using SparseArrays
 # ---------------------------------------------------------------------------------------------------------------------
 
 """
-The bilinear form `a(u, v)` seen by one part: called by the engine with functions of that part (probes, or bases for
-what Gridap assembles), it calls the distributed form and returns the contribution of the part. With MPI a process only
-holds its own part; in debug mode the other parts are filled with their own bases and their result is discarded.
+A form of the user seen by one part: called by the engine with functions of that part (probes, or bases for what Gridap
+assembles), it calls the distributed form and returns the contribution of the part. With MPI a process only holds its
+own part; in debug mode the other parts are filled (`fill`, per argument) and their result is discarded.
 """
-struct LocalBilinearForm{F,TU,TV}
+struct LocalForm{N,F,S,B}
     form::F
-    U::TU
-    V::TV
+    spaces::S        # distributed space of each argument
+    fill::B          # function of the local space of another part, per argument
     part::Int
 end
-(f::LocalBilinearForm)(u, v) =
-    local_contribution(f.form(distributed_field(u, f.U, get_trial_fe_basis, f.part), distributed_field(v, f.V, get_fe_basis, f.part)), f.part)
+LocalForm(form, spaces::NTuple{N,Any}, fill, part) where {N} =
+    LocalForm{N,typeof(form),typeof(spaces),typeof(fill)}(form, spaces, fill, part)
+(f::LocalForm{1})(v) = call_local(f, (v,))
+(f::LocalForm{2})(u, v) = call_local(f, (u, v))
+(f::LocalForm{3})(u, du, v) = call_local(f, (u, du, v))
+call_local(f::LocalForm, args) =
+    local_contribution(f.form(map((x, W, g) -> distributed_field(x, W, g, f.part), args, f.spaces, f.fill)...), f.part)
 
-"The linear form `l(v)` seen by one part (see `LocalBilinearForm`)."
-struct LocalLinearForm{F,TV}
-    form::F
-    V::TV
-    part::Int
-end
-(f::LocalLinearForm)(v) = local_contribution(f.form(distributed_field(v, f.V, get_fe_basis, f.part)), f.part)
+linear_form(l, V, part) = LocalForm(l, (V,), (get_fe_basis,), part)
+linear_form(::Nothing, V, part) = nothing
+bilinear_form(a, U, V, part) = LocalForm(a, (U, V), (get_trial_fe_basis, get_fe_basis), part)
+residual_form(res, U, V, part) = LocalForm(res, (U, V), (zero, get_fe_basis), part)
+jacobian_form(jac, U, V, part) = LocalForm(jac, (U, U, V), (zero, get_trial_fe_basis, get_fe_basis), part)
 
-local_bilinear_form(a, U, V, part) = LocalBilinearForm(a, U, V, part)
-local_bilinear_form(::Nothing, U, V, part) = nothing
-local_linear_form(l, V, part) = LocalLinearForm(l, V, part)
-local_linear_form(::Nothing, V, part) = nothing
-
-"Distributed field equal to `x` on part `part` and to `basis` of the space on the others (a tuple for multi-field spaces)."
-distributed_field(x, U::DistributedFESpace, basis, part) =
-    DistributedCellField(map((i, Uh) -> i == part ? x : basis(Uh), parts_of(U), local_views(U)), get_triangulation(U))
-distributed_field(x, U::DistributedMultiFieldFESpace, basis, part) =
+"Distributed field equal to `x` on part `part` and to `fill` of the space on the others (a tuple for multi-field spaces)."
+distributed_field(x, U::DistributedFESpace, fill, part) =
+    DistributedCellField(map((i, Uh) -> i == part ? x : fill(Uh), parts_of(U), local_views(U)), get_triangulation(U))
+distributed_field(x, U::DistributedMultiFieldFESpace, fill, part) =
     ntuple(length(U.field_fe_space)) do k
-        fields = map((i, Uh) -> i == part ? x[k] : basis(Uh)[k], parts_of(U), local_views(U))
+        fields = map((i, Uh) -> i == part ? x[k] : fill(Uh)[k], parts_of(U), local_views(U))
         DistributedCellField(fields, get_triangulation(U.field_fe_space[k]))
     end
 
@@ -91,231 +90,359 @@ function local_contribution(contribution, part)
 end
 
 """
-Check, on all the parts together, that the rows of the owned dofs will be complete: every integral must be on cells or
-on facets seen from one cell, and a ghost cell must be integrated as many times as it is in the part that owns it.
-Without this check a measure on `Triangulation(model)`, which has no ghost cells, gives a wrong matrix silently.
+Check, on all the parts together, that every cell and facet is integrated by one part only: a measure with ghost cells
+would add their integrals twice, silently. A facet between two parts belongs to the part that owns its cell of largest
+global number (the rule of GridapDistributed).
 """
-function check_triangulations(a, l, U, V)
+function check_triangulations(V, contributions...)
     model = background_model(V)
-    v = get_fe_basis(V)
-    contributions = Any[]
-    a === nothing || push!(contributions, a(get_trial_fe_basis(U), v))
-    l === nothing || push!(contributions, l(v))
-    cells = partition(get_cell_gids(model))
-    counts, supported = map(local_views(model), cells, map(local_views, contributions)...) do mh, ids, cs...
-        n = zeros(Int, local_length(ids))
-        ok = all(c -> all(t -> count_cells!(n, t, mh), get_domains(c)), cs)
-        n, ok
+    supported, owned = map(local_views(model), partition(get_cell_gids(model)), map(local_views, contributions)...) do mh, ids, cs...
+        trians = [t for c in cs for t in get_domains(c)]
+        ok = all(t -> get_background_model(t) === mh, trians)
+        ok, ok && all(t -> integrates_owned(get_glue(t, Val(num_cell_dims(mh))), ids), trians)
     end |> tuple_of_arrays
     on_all_parts(supported) ||
-        throw(ArgumentError("HyperFEMKernels: a distributed AffineKernelOperator only takes integrals on cells and on facets seen " *
-                            "from one cell, on triangulations of the mesh of the spaces. Skeleton and interface integrals couple cells " *
-                            "beyond one layer of ghost cells"))
-    owner_counts = PVector(map(copy, counts), cells)
-    wait(consistent!(owner_counts))
-    on_all_parts(map(==, counts, partition(owner_counts))) ||
-        throw(ArgumentError("HyperFEMKernels: the forms of a distributed AffineKernelOperator must be integrated on the owned and " *
-                            "the ghost cells: build their measures on Triangulation(GridapDistributed.with_ghost, model) and " *
-                            "BoundaryTriangulation(GridapDistributed.with_ghost, model; tags)"))
+        throw(ArgumentError("HyperFEMKernels: the forms of a distributed operator must be integrated on triangulations of the mesh of the spaces"))
+    on_all_parts(owned) ||
+        throw(ArgumentError("HyperFEMKernels: the forms of a distributed operator must be integrated on the owned cells only, as in " *
+                            "Gridap (`Triangulation(model)`, not `Triangulation(with_ghost, model)`): the integrals on ghost cells " *
+                            "would be added twice"))
     nothing
 end
 
-"Add to `n` the cells of `t` (the cell of each facet); `false` if `t` is not made of cells, or facets of one cell, of `model`."
-function count_cells!(n, t::Triangulation, model)
-    get_background_model(t) === model || return false
-    glue = get_glue(t, Val(num_cell_dims(model)))
-    glue isa FaceToFaceGlue || return false
-    for c in glue.tface_to_mface
-        n[c] += 1
+integrates_owned(glue::FaceToFaceGlue, ids) = all(c -> local_to_owner(ids)[c] == part_id(ids), glue.tface_to_mface)
+function integrates_owned(glue::SkeletonPair, ids)
+    owner, gid = local_to_owner(ids), local_to_global(ids)
+    all(zip(glue.plus.tface_to_mface, glue.minus.tface_to_mface)) do (p, m)
+        owner[gid[p] > gid[m] ? p : m] == part_id(ids)
     end
-    true
 end
 
 on_all_parts(flags) = getany(reduction(&, flags; init=true, destination=:all))
 
+check_spaces(U, V) =
+    get_free_dof_ids(V) isa PRange && get_free_dof_ids(U) isa PRange ||
+        throw(ArgumentError("HyperFEMKernels: BlockMultiFieldStyle is not supported by the distributed operators"))
+
 # ---------------------------------------------------------------------------------------------------------------------
-# Rows of the owned dofs
+# Rows: from the matrix of each part to the distributed matrix
 # ---------------------------------------------------------------------------------------------------------------------
 
 """
-What one part needs to take its rows out of the matrix of its local spaces, and their structure. Columns: first the
-owned dofs, then the ghost dofs coupled to some owned row (the layout PETSc wants).
+The distributed matrix of an operator and how to fill it. `K`, `f`: matrix and vector of each part, where the engine
+assembles its cells in the local numbering of the spaces (`f` is permuted to `rows` after it). `pattern`: structure of the local matrices of the distributed one,
+with the owned rows and columns first and the ghost ones after them (the layout PETSc wants); an owned row also has the
+entries that only other parts compute (`others`, their positions). `nzpos`: position in it of each nonzero of `K`. `row_dof`: local test dof of each row.
 """
-struct OwnRows
-    own::Vector{Int}                  # owned row -> local test dof
-    row_own::Vector{Int}              # local test dof -> owned row (0: ghost)
-    cols::Vector{Int}                 # column -> local trial dof
-    colptr::Vector{Int}
-    rowval::Vector{Int}
+struct AssembledRows{TK,TF,P,N,O,D,IR,IC}
+    K::TK
+    f::TF
+    pattern::P
+    nzpos::N
+    others::O
+    row_dof::D
+    rows::IR
+    cols::IC
 end
 
-function OwnRows(K::SparseMatrixCSC, row_ids, col_ids)
-    own = collect(Int, own_to_local(row_ids))
-    issorted(own) ||
-        throw(ArgumentError("HyperFEMKernels: the owned dofs of a part must be numbered in increasing local order"))
-    row_own = collect(Int, local_to_own(row_ids))
-    rv = rowvals(K)
-    count_own(j) = count(k -> @inbounds(row_own[rv[k]]) != 0, nzrange(K, j))
-    cols = collect(Int, own_to_local(col_ids))
-    append!(cols, Iterators.filter(j -> count_own(j) > 0, ghost_to_local(col_ids)))
-    colptr = cumsum([1; map(count_own, cols)])
-    rowval = Vector{Int}(undef, colptr[end] - 1)
-    copy_own_rows!(rowval, rv, K, row_own, cols, i -> row_own[i])
-    OwnRows(own, row_own, cols, colptr, rowval)
+"Built from the pattern of each part; collective, the only exchange of indices."
+function AssembledRows(patterns, ::Type{T}, U, V) where {T}
+    test, trial = partition(get_free_dof_ids(V)), partition(get_free_dof_ids(U))
+    rows = map(ids -> own_and_ghost(ids, ghost_to_global(ids), ghost_to_owner(ids)), test)
+    assembly_neighbors(rows; neighbors=ExchangeGraph(assembly_neighbors(test)...))
+    I, J, owner = received_entries(patterns, test, trial, rows)
+    cols = map(column_indices, patterns, trial, J, owner)
+    pattern, nzpos, others = map(local_structure, patterns, test, trial, rows, cols, I, J) |> tuple_of_arrays
+    K = map(P -> with_structure(P, T), patterns)
+    f = PVector(map(P -> zeros(T, size(P, 1)), patterns), rows)
+    AssembledRows(K, f, pattern, nzpos, others, map(own_then_ghost, test), rows, cols)
 end
 
-"`dest` = `f` of the entries of `src` (one per nonzero of `K`) in the owned rows, in the order of the columns `cols`."
-function copy_own_rows!(dest, src, K::SparseMatrixCSC, row_own, cols, f=identity)
-    rv = rowvals(K)
-    p = 0
-    @inbounds for j in cols, k in nzrange(K, j)
-        row_own[rv[k]] == 0 && continue
-        dest[p+=1] = f(src[k])
+own_then_ghost(ids) = Int32[own_to_local(ids); ghost_to_local(ids)]
+own_and_ghost(ids, ghost_global, ghost_owner) =
+    OwnAndGhostIndices(OwnIndices(global_length(ids), part_id(ids), collect(Int, own_to_global(ids))),
+                       GhostIndices(global_length(ids), collect(Int, ghost_global), collect(Int32, ghost_owner)))
+
+"""
+Entries (global row and column, owner of the column) that the other parts compute in the owned rows. The owner is sent
+because the column may be unknown here (with skeleton integrals).
+"""
+function received_entries(patterns, test, trial, rows)
+    I, J, owner = map(patterns, test, trial) do K, r, c
+        I, J, owner = Int[], Int[], Int32[]
+        for j in axes(K, 2), k in nzrange(K, j)
+            i = rowvals(K)[k]
+            local_to_owner(r)[i] == part_id(r) && continue
+            push!(I, local_to_global(r)[i]); push!(J, local_to_global(c)[j]); push!(owner, local_to_owner(c)[j])
+        end
+        I, J, owner
+    end |> tuple_of_arrays
+    sent = map(length, I)
+    values = map(n -> zeros(Bool, n), sent)                # not used: the function sends (i, j, v)
+    wait(GridapDistributed.assemble_coo_with_column_owner!(I, J, values, rows, owner))      # appends what it receives
+    foreach(x -> map((y, n) -> (deleteat!(y, 1:n); nothing), x, sent), (I, J, owner))
+    I, J, owner
+end
+
+"Columns of a part: its owned dofs, and as ghosts the others in its pattern or among the received entries."
+function column_indices(K, ids, J, owner)
+    ghosts = Dict{Int,Int32}(g => o for (g, o) in zip(J, owner) if o != part_id(ids))
+    for j in ghost_to_local(ids)
+        isempty(nzrange(K, j)) || (ghosts[local_to_global(ids)[j]] = local_to_owner(ids)[j])
     end
-    dest
+    gids = sort!(collect(keys(ghosts)))
+    own_and_ghost(ids, gids, [ghosts[g] for g in gids])
 end
 
-"Matrix with the structure `r` and zero values. The index arrays are those of `r`, not copies."
-allocate_rows(r::OwnRows, ::Type{T}) where {T} =
-    SparseMatrixCSC(length(r.own), length(r.cols), r.colptr, r.rowval, zeros(T, length(r.rowval)))
+"`pattern`, `nzpos` and `others` of one part (see `AssembledRows`)."
+function local_structure(K::SparseMatrixCSC, test, trial, rows, cols, I, J)
+    row_of = invperm(own_then_ghost(test))                 # local test dof -> row
+    to_row, to_col, from_global = global_to_local(rows), global_to_local(cols), global_to_local(trial)
+    received = [Int32[] for _ in 1:local_length(cols)]
+    for (i, j) in zip(I, J)
+        push!(received[to_col[j]], to_row[i])
+    end
+    colptr = ones(Int, local_length(cols) + 1)
+    rowval = sizehint!(Int[], nnz(K) + length(I))
+    nzpos = zeros(Int32, nnz(K))
+    rv = rowvals(K)
+    column = Int[]
+    @inbounds for (c, g) in enumerate(local_to_global(cols))
+        j = from_global[g]                                 # 0: a dof this part does not have
+        entries = j == 0 ? (1:0) : nzrange(K, j)
+        start = length(rowval)
+        resize!(column, length(entries))
+        for (n, k) in enumerate(entries)
+            column[n] = row_of[rv[k]]
+        end
+        if isempty(received[c]) && issorted(column)        # most columns: the entries of `K`, in their order
+            for (n, k) in enumerate(entries)
+                nzpos[k] = start + n
+            end
+        else
+            unique!(sort!(append!(column, received[c])))
+            for k in entries
+                nzpos[k] = start + searchsortedfirst(column, row_of[rv[k]])
+            end
+        end
+        append!(rowval, column)
+        colptr[c+1] = length(rowval) + 1
+    end
+    computed = falses(length(rowval))
+    computed[nzpos] .= true
+    others = findall(!, computed)
+    SparseMatrixCSC(local_length(rows), local_length(cols), colptr, rowval, zeros(Bool, length(rowval))), nzpos, others
+end
 
-function check_rows(A::SparseMatrixCSC, r::OwnRows)
-    cp, rv = SparseArrays.getcolptr(A), rowvals(A)
-    size(A) == (length(r.own), length(r.cols)) && (cp === r.colptr || cp == r.colptr) && (rv === r.rowval || rv == r.rowval) ||
-        error("HyperFEMKernels: the matrix does not have the sparsity pattern of the distributed operator: allocate it with " *
-              "`allocate_matrix_and_vector`")
+"Zero matrix with the structure of `P`. The index arrays are those of `P`, not copies."
+with_structure(P::SparseMatrixCSC, ::Type{T}) where {T} =
+    SparseMatrixCSC(size(P)..., SparseArrays.getcolptr(P), rowvals(P), zeros(T, nnz(P)))
+
+new_matrix(r::AssembledRows) = PSparseMatrix(map((P, f) -> with_structure(P, eltype(f)), r.pattern, partition(r.f)), r.rows, r.cols)
+new_vector(r::AssembledRows) = PVector(map(zero, partition(r.f)), r.rows)
+
+function check_structure(A::SparseMatrixCSC, P::SparseMatrixCSC)
+    same(x, y) = x === y || x == y
+    size(A) == size(P) && same(SparseArrays.getcolptr(A), SparseArrays.getcolptr(P)) && same(rowvals(A), rowvals(P)) ||
+        error("HyperFEMKernels: the matrix does not have the sparsity pattern of the distributed operator: allocate it with the operator")
     nothing
 end
 
-"Local matrix of a part, where the engine assembles owned and ghost cells: it shares the index arrays of the pattern."
-function work_matrix(op::AffineKernelOperator)
-    P = sparsity_pattern(op)
-    SparseMatrixCSC(size(P)..., SparseArrays.getcolptr(P), rowvals(P), zeros(eltype(op.x0), nnz(P)))
+"`A` = the matrices `K` of the parts, the rows of other parts sent to their owners and added there."
+function add_rows!(A::PSparseMatrix, r::AssembledRows)
+    map(partition(A), r.K, r.nzpos, r.others) do Ah, K, nzpos, others
+        values, source = nonzeros(Ah), nonzeros(K)
+        values[others] .= zero(eltype(values))
+        @inbounds for k in eachindex(source, nzpos)
+            values[nzpos[k]] = source[k]
+        end
+    end
+    wait(assemble!(A))
+    A
 end
 
+"The same for the vectors `f`. `b` may have other ghost rows than `new_vector` gives: only the owned ones are written."
+function add_rows!(b::PVector, r::AssembledRows)
+    map((f, dofs) -> (permute_to_rows!(f, dofs); nothing), partition(r.f), r.row_dof)
+    wait(assemble!(r.f))
+    map((x, y) -> (x .= y; nothing), own_values(b), own_values(r.f))
+    b
+end
+permute_to_rows!(f, dofs) = issorted(dofs) || copyto!(f, f[dofs])
+
 # ---------------------------------------------------------------------------------------------------------------------
-# Operator
+# Operators
 # ---------------------------------------------------------------------------------------------------------------------
 
 """
 Compiled operator of `a(u, v) = l(v)` on distributed spaces, returned by `AffineKernelOperator(a, l, U, V)`. `ops`: the
-`AffineKernelOperator` of each part, on its owned and ghost cells. `K`, `f`: matrix and vector it assembles. `own`: how
-the rows of the part are taken out of them. `rows`, `cols`: partitions of the global matrix (`rows` has no ghosts).
+`AffineKernelOperator` of each part, on its cells. `rows`: its distributed matrix.
 """
-struct DistributedAffineKernelOperator{A,L,TU,TV,O,TK,TF,R,IR,IC}
+struct DistributedAffineKernelOperator{A,L,TU,TV,O,R}
     a::A
     l::L
     U::TU
     V::TV
     ops::O
-    K::TK
-    f::TF
-    own::R
-    rows::IR
-    cols::IC
+    rows::R
 end
+
+"""
+Compiled nonlinear operator on distributed spaces, returned by `KernelOperator(res, jac, U, V)`. `ops`: the
+`KernelOperator` of each part, on its cells. `rows`: its distributed matrix. `x`: the last state, with its ghost values.
+"""
+struct DistributedKernelOperator{F,J,TU,TV,O,R,X} <: NonlinearOperator
+    res::F
+    jac::J
+    U::TU
+    V::TV
+    ops::O
+    rows::R
+    x::X
+end
+
+const DistributedOperator = Union{DistributedAffineKernelOperator,DistributedKernelOperator}
 
 """
     AffineKernelOperator(a, l, U::DistributedFESpace, V::DistributedFESpace; kwargs...)
 
-Distributed version, with the same interface: `a(u, v)` and `l(v)` (or `nothing`) are written once, as for Gridap's
-`AffineFEOperator`, but on measures with ghost cells (see the module). The keywords are those of the serial operator and
-go to the one of each part (`nthreads`: threads per part). Collective, as every function on the operator.
+Distributed version, with the same interface: `a(u, v)` and `l(v)` (or `nothing`) are written as for Gridap's
+`AffineFEOperator`, on the same measures. The keywords are those of the serial operator and go to the one of each part
+(`nthreads`: threads per part). Collective, as every function on the operator.
 
-Not supported: skeleton and interface integrals, `a = nothing` and `BlockMultiFieldStyle`.
+Not supported: `a = nothing` and `BlockMultiFieldStyle`.
 """
 function HyperFEMKernels.AffineKernelOperator(a, l, U::DistributedFESpace, V::DistributedFESpace; kwargs...)
-    check_forms(a, l, U, V)
+    check_affine(a, l, U, V)
     ops = map(parts_of(V), local_views(U), local_views(V)) do part, Uh, Vh
-        AffineKernelOperator(local_bilinear_form(a, U, V, part), local_linear_form(l, V, part), Uh, Vh; kwargs...)
+        AffineKernelOperator(bilinear_form(a, U, V, part), linear_form(l, V, part), Uh, Vh; kwargs...)
     end
-    K = map(work_matrix, ops)
-    f = map(op -> similar(op.x0, size(sparsity_pattern(op), 1)), ops)
-    own, rows, cols = own_rows(ops, U, V)
-    DistributedAffineKernelOperator(a, l, U, V, ops, K, f, own, rows, cols)
+    DistributedAffineKernelOperator(a, l, U, V, ops, assembled_rows(ops, U, V))
 end
 
-function check_forms(a, l, U, V)
+"""
+    KernelOperator(res, jac, U::DistributedFESpace, V::DistributedFESpace; kwargs...)
+
+Distributed version, with the same interface: a `NonlinearOperator` of Gridap, with `res(u, v)` and `jac(u, du, v)` written
+as for `FEOperator`. The ghost values of the state `x` are updated at every assembly. Keywords as the serial operator.
+
+Not supported: `jacobian = :matrixfree` and `BlockMultiFieldStyle`.
+"""
+function HyperFEMKernels.KernelOperator(res, jac, U::DistributedFESpace, V::DistributedFESpace; jacobian::Symbol=:assembled, kwargs...)
+    jacobian === :assembled ||
+        throw(ArgumentError("HyperFEMKernels: the distributed KernelOperator only has jacobian = :assembled (got :$jacobian)"))
+    check_nonlinear(res, jac, U, V)
+    ops = map(parts_of(V), local_views(U), local_views(V)) do part, Uh, Vh
+        KernelOperator(residual_form(res, U, V, part), jacobian_form(jac, U, V, part), Uh, Vh; kwargs...)
+    end
+    x = PVector(map(zero_initial_guess, ops), partition(get_free_dof_ids(U)))
+    DistributedKernelOperator(res, jac, U, V, ops, assembled_rows(ops, U, V), x)
+end
+
+assembled_rows(ops, U, V) = AssembledRows(map(sparsity_pattern, ops), scalar_type(getany(ops)), U, V)
+scalar_type(op::KernelOperator) = value_type(op)
+scalar_type(op::AffineKernelOperator) = value_type(op.op)
+
+function check_affine(a, l, U, V)
     a === nothing &&
         throw(ArgumentError("HyperFEMKernels: a distributed AffineKernelOperator needs a bilinear form (a = nothing is not supported)"))
-    get_free_dof_ids(V) isa PRange && get_free_dof_ids(U) isa PRange ||
-        throw(ArgumentError("HyperFEMKernels: BlockMultiFieldStyle is not supported by the distributed AffineKernelOperator"))
+    check_spaces(U, V)
     check_arity(a, l)
-    check_triangulations(a, l, U, V)
+    v = get_fe_basis(V)
+    check_triangulations(V, a(get_trial_fe_basis(U), v), (l === nothing ? () : (l(v),))...)
 end
 
-"Structure of the owned rows of every part and the partitions of the rows and columns of the global matrix."
-function own_rows(ops, U, V)
-    row_range, col_range = get_free_dof_ids(V), get_free_dof_ids(U)
-    col_ids = partition(col_range)
-    own = map((op, r, c) -> OwnRows(sparsity_pattern(op), r, c), ops, partition(row_range), col_ids)
-    ghost_to_global, ghost_to_owner = map(own, col_ids) do r, c
-        ghosts = @view r.cols[own_length(c)+1:end]
-        Int64.(local_to_global(c)[ghosts]), Int32.(local_to_owner(c)[ghosts])
-    end |> tuple_of_arrays
-    rows = GridapDistributed._setup_prange_without_ghosts(row_range)
-    cols = GridapDistributed._setup_prange_impl_(length(col_range), col_ids, ghost_to_global, ghost_to_owner)  # finds the neighbours
-    own, partition(rows), partition(cols)
+function check_nonlinear(res, jac, U, V)
+    check_spaces(U, V)
+    u, v = zero(U), get_fe_basis(V)
+    check_triangulations(V, res(u, v), jac(u, get_trial_fe_basis(U), v))
 end
 
-# The interface of the serial operator
+# The interface of the serial operators
 
-function Algebra.allocate_matrix_and_vector(op::DistributedAffineKernelOperator)
-    A = map((r, o) -> allocate_rows(r, eltype(o.x0)), op.own, op.ops)
-    b = map((r, o) -> zeros(eltype(o.x0), length(r.own)), op.own, op.ops)
-    PSparseMatrix(A, op.rows, op.cols), PVector(b, op.rows)
-end
+Algebra.allocate_matrix_and_vector(op::DistributedAffineKernelOperator) = (new_matrix(op.rows), new_vector(op.rows))
 
 function FESpaces.assemble_matrix_and_vector!(A::PSparseMatrix, b::PVector, op::DistributedAffineKernelOperator)
-    map(check_rows, partition(A), op.own)
-    map((K, f, o) -> (assemble_matrix_and_vector!(K, f, o); nothing), op.K, op.f, op.ops)
-    copy_matrix!(A, op)
-    copy_vector!(b, op)
-    (A, b)
+    map(check_structure, partition(A), op.rows.pattern)
+    map((K, f, o) -> (assemble_matrix_and_vector!(K, f, o); nothing), op.rows.K, partition(op.rows.f), op.ops)
+    add_rows!(A, op.rows), add_rows!(b, op.rows)
 end
 
 function FESpaces.assemble_matrix!(A::PSparseMatrix, op::DistributedAffineKernelOperator)
-    map(check_rows, partition(A), op.own)
-    map((K, o) -> (assemble_matrix!(K, o); nothing), op.K, op.ops)
-    copy_matrix!(A, op)
+    map(check_structure, partition(A), op.rows.pattern)
+    map((K, o) -> (assemble_matrix!(K, o); nothing), op.rows.K, op.ops)
+    add_rows!(A, op.rows)
 end
 
 function FESpaces.assemble_vector!(b::PVector, op::DistributedAffineKernelOperator)
-    map((f, o) -> (assemble_vector!(f, o); nothing), op.f, op.ops)
-    copy_vector!(b, op)
+    map((f, o) -> (assemble_vector!(f, o); nothing), partition(op.rows.f), op.ops)
+    add_rows!(b, op.rows)
 end
 
-copy_matrix!(A, op) = (map((Ah, K, r) -> (copy_own_rows!(nonzeros(Ah), nonzeros(K), K, r.row_own, r.cols); nothing), partition(A), op.K, op.own); A)
-copy_vector!(b, op) = (map((bh, f, r) -> (bh .= view(f, r.own); nothing), own_values(b), op.f, op.own); b)
+Algebra.allocate_residual(op::DistributedKernelOperator, x::AbstractVector) = new_vector(op.rows)
+Algebra.allocate_jacobian(op::DistributedKernelOperator, x::AbstractVector) = new_matrix(op.rows)
+Algebra.zero_initial_guess(op::DistributedKernelOperator) = PVector(map(zero, partition(op.x)), partition(axes(op.x, 1)))
+
+function Algebra.residual!(b::PVector, op::DistributedKernelOperator, x::PVector)
+    set_state!(op, x)
+    residual_at_state!(b, op)
+end
+function Algebra.jacobian!(A::PSparseMatrix, op::DistributedKernelOperator, x::PVector)
+    set_state!(op, x)
+    jacobian_at_state!(A, op)
+end
+function Algebra.residual_and_jacobian!(b::PVector, A::PSparseMatrix, op::DistributedKernelOperator, x::PVector)
+    set_state!(op, x)
+    residual_at_state!(b, op), jacobian_at_state!(A, op)
+end
+
+"Copy `x` (whatever its ghost values are) and bring the values of the ghost dofs from their owners."
+function set_state!(op::DistributedKernelOperator, x::PVector)
+    map((y, z) -> (y .= z; nothing), own_values(op.x), own_values(x))
+    wait(consistent!(op.x))
+end
+function residual_at_state!(b, op)
+    map((f, o, x) -> (residual!(f, o, x); nothing), partition(op.rows.f), op.ops, partition(op.x))
+    add_rows!(b, op.rows)
+end
+function jacobian_at_state!(A, op)
+    map(check_structure, partition(A), op.rows.pattern)
+    map((K, o, x) -> (jacobian!(K, o, x); nothing), op.rows.K, op.ops, partition(op.x))
+    add_rows!(A, op.rows)
+end
 
 "New forms: the fast path of every part when they have the structure of the previous ones (see the serial `update`)."
 function HyperFEMKernels.update(op::DistributedAffineKernelOperator, a, l)
-    check_forms(a, l, op.U, op.V)
-    ops = map(parts_of(op.V), op.ops) do part, o
-        update(o, local_bilinear_form(a, op.U, op.V, part), local_linear_form(l, op.V, part))
-    end
-    if on_all_parts(map(same_pattern, ops, op.ops))
-        return DistributedAffineKernelOperator(a, l, op.U, op.V, ops, op.K, op.f, op.own, op.rows, op.cols)
-    end
-    own, rows, cols = own_rows(ops, op.U, op.V)
-    DistributedAffineKernelOperator(a, l, op.U, op.V, ops, map(work_matrix, ops), op.f, own, rows, cols)
+    check_affine(a, l, op.U, op.V)
+    ops = map((part, o) -> update(o, bilinear_form(a, op.U, op.V, part), linear_form(l, op.V, part)), parts_of(op.V), op.ops)
+    DistributedAffineKernelOperator(a, l, op.U, op.V, ops, updated_rows(ops, op))
 end
 
 "A new load; the bilinear form is not read again."
 function HyperFEMKernels.update(op::DistributedAffineKernelOperator, l)
-    check_forms(op.a, l, op.U, op.V)
-    ops = map((part, o) -> update(o, local_linear_form(l, op.V, part)), parts_of(op.V), op.ops)
-    DistributedAffineKernelOperator(op.a, l, op.U, op.V, ops, op.K, op.f, op.own, op.rows, op.cols)
+    check_affine(op.a, l, op.U, op.V)
+    ops = map((part, o) -> update(o, linear_form(l, op.V, part)), parts_of(op.V), op.ops)
+    DistributedAffineKernelOperator(op.a, l, op.U, op.V, ops, op.rows)
 end
 
-HyperFEMKernels.forms(op::DistributedAffineKernelOperator) = (op.a, op.l)
-"One summary per part, of its owned and ghost cells."
-HyperFEMKernels.work_summary(op::DistributedAffineKernelOperator) = map(work_summary, op.ops)
-"Whether a matrix allocated for `previous` can be reused."
-HyperFEMKernels.same_pattern(op::DistributedAffineKernelOperator, previous) =
-    previous isa DistributedAffineKernelOperator && op.own === previous.own
+function HyperFEMKernels.update(op::DistributedKernelOperator, res, jac)
+    check_nonlinear(res, jac, op.U, op.V)
+    ops = map((part, o) -> update(o, residual_form(res, op.U, op.V, part), jacobian_form(jac, op.U, op.V, part)), parts_of(op.V), op.ops)
+    DistributedKernelOperator(res, jac, op.U, op.V, ops, updated_rows(ops, op), op.x)
+end
 
-Base.show(io::IO, op::DistributedAffineKernelOperator) =
-    print(io, "Distributed AffineKernelOperator(", length(op.ops), " parts, ", length(get_free_dof_ids(op.V)), " dofs)")
+"The rows of `op` if no part changed its pattern. All the parts take the same decision: building them is collective."
+updated_rows(ops, op) = on_all_parts(map(same_pattern, ops, op.ops)) ? op.rows : assembled_rows(ops, op.U, op.V)
+
+HyperFEMKernels.forms(op::DistributedAffineKernelOperator) = (op.a, op.l)
+HyperFEMKernels.forms(op::DistributedKernelOperator) = (op.res, op.jac)
+"One summary per part, of its cells."
+HyperFEMKernels.work_summary(op::DistributedOperator) = map(work_summary, op.ops)
+"Whether a matrix allocated for `previous` can be reused."
+HyperFEMKernels.same_pattern(op::DistributedOperator, previous) = previous isa DistributedOperator && op.rows === previous.rows
+
+Base.show(io::IO, op::DistributedOperator) =
+    print(io, "Distributed ", op isa DistributedKernelOperator ? "KernelOperator(" : "AffineKernelOperator(", length(op.ops), " parts, ",
+          length(get_free_dof_ids(op.V)), " dofs)")
 
 end # module

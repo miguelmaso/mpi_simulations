@@ -104,11 +104,11 @@ function main(ranks, parts; kwargs...)
 
   degree = 2 * p.order
   traction = VectorValue(0.0, 0.0, -p.q)
-  # Con las celdas fantasma: cada rank ensambla completas las filas de sus GDL, sin comunicar
-  dΩg = Measure(Triangulation(GridapDistributed.with_ghost, model), degree)
-  dΓg = Measure(BoundaryTriangulation(GridapDistributed.with_ghost, model; tags="tip"), degree)
-  a(u, v) = ∫(ε(v) ⊙ (σ ∘ ε(u))) * dΩg
-  l(v) = ∫(v ⋅ traction) * dΓg
+  Ω = Triangulation(model)
+  Γtip = BoundaryTriangulation(model; tags="tip")
+  dΩ, dΓtip = Measure(Ω, degree), Measure(Γtip, degree)
+  a(u, v) = ∫(ε(v) ⊙ (σ ∘ ε(u))) * dΩ
+  l(v) = ∫(v ⋅ traction) * dΓtip
   use_general_cells(p.general_cells)
   A, b, seconds = assemble(a, l, U, V)
   stop!("assembly")
@@ -120,9 +120,6 @@ function main(ranks, parts; kwargs...)
 
   # --- Post-proceso -----------------------------------------------------
   start!()
-  Ω = Triangulation(model)
-  Γtip = BoundaryTriangulation(model; tags="tip")
-  dΓtip = Measure(Γtip, degree)
   ez = VectorValue(0.0, 0.0, 1.0)
   area_tip = sum(∫(1.0) * dΓtip)
   δ_fem = -sum(∫(uh ⋅ ez) * dΓtip) / area_tip
@@ -250,7 +247,8 @@ ascii_key(k::Symbol) = k === :ν ? "nu" : String(k)
 # ---------------------------------------------------------------------------
 """
 Matriz y vector con los kernels compilados, y segundos de cada paso en este proceso: `operator` (kernels y patrón
-disperso), `allocate` (reservar la matriz) y `assemble`, el único que se repite al reensamblar.
+disperso), `allocate` (reservar la matriz) y `assemble` (integrar y sumar las filas de otros ranks), el único
+que se repite al reensamblar.
 """
 function assemble(a, l, U, V)
   t_operator = @elapsed op = AffineKernelOperator(a, l, U, V)

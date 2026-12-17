@@ -5,13 +5,14 @@ HyperFEMKernels 0.3.1. Barridos: `strong_q2_beam` 20261215-154713, `strong_q2_be
 `strong_q2_beam_kernels_general` 20261215-160611 (sin los atajos para celdas iguales o afines).
 
 ## Cómo se reparte
-Cada rank ensambla sus celdas propias y la capa fantasma, y se queda con sus filas, que así salen completas sin enviar
-nada. El precio son las celdas repetidas: con 12 rebanadas de 12 celdas de grosor, hasta un 17 % más. Lo hace
+Cada rank ensambla sus celdas y envía a sus dueños las filas que no son suyas. Lo hace
 [HyperFEMKernelsGridapDistributedExt](../packages/HyperFEMKernelsGridapDistributedExt/README.md), cuyos tests comprueban
-que la matriz y el vector son los de Gridap.
+que la matriz y el vector son los de Gridap. El porqué está en
+[el diseño del ensamblador](diseno_ensamblador_distribuido.md).
 
-Los tres barridos son anteriores a ese paquete: usaban una primera versión con el mismo reparto. Con el paquete, el
-primer ensamblaje tarda casi lo mismo (5,86 s con p = 1 y 2,18 s con p = 4, una ejecución de cada).
+**Las cifras de este informe son de la versión anterior**, que integraba también las celdas fantasma en lugar de enviar
+filas. En esta viga el cambio es pequeño: el primer ensamblaje tarda un 5–23 % más y el reensamblaje varía
+entre −8 % y +14 % ([comparación](diseno_ensamblador_distribuido.md#resultado-en-el-paquete)).
 
 ## Primer ensamblaje [s]
 | p | Gridap | Kernels | Kernels, celdas generales |
@@ -26,7 +27,7 @@ simulación apenas se nota, porque el ensamblaje es el 12 % con p = 1.
 
 ## Reensamblaje de la matriz [s]
 Sobre una matriz ya creada, que es lo que se repite en cada iteración de Newton. Mejor de 3, medido aparte con
-la misma malla y el paquete actual.
+la misma malla y la primera versión del paquete.
 
 | p | Gridap | Kernels | Kernels, celdas generales |
 |---|---|---|---|
@@ -41,8 +42,8 @@ Tras el ensamblaje, sumando ranks: 8,5 → 6,4 GiB con p = 1 y 25,4 → 23,3 GiB
 mejora** en general (13,4 GiB con p = 1 en los dos casos; con p = 12, 33,2 frente a 31,5), porque lo marca la
 construcción de GAMG, no el ensamblaje.
 
-Con el paquete, en una ejecución de cada: tras el ensamblaje, 5,7 GiB con p = 1 y 10,5 con p = 4 (antes, 6,4 y 11,5); pico,
-13,5 y 20,7 GiB (antes, 13,4 y 19,6).
+Con esa primera versión, en una ejecución de cada: tras el ensamblaje, 5,7 GiB con p = 1 y 10,5 con p = 4 (antes, 6,4 y 11,5); pico,
+13,5 y 20,7 GiB (antes, 13,4 y 19,6). Enviando filas, el pico es 13,5 y 21,1 GiB.
 
 ## Límites de la comparación
 - Las «celdas generales» solo quitan los atajos a los kernels. Gridap conserva los suyos en la malla cartesiana,
