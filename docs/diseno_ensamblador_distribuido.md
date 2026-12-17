@@ -140,7 +140,8 @@ vacías. No se ha pasado la batería de tests de HyperFEMKernels. Es útil tambi
 independiente.
 
 ## 4. Memoria: escribir en la matriz final
-El paquete ensambla en una matriz de trabajo y copia sus valores a la final. En la viga Q2, los valores ocupan unos 200 MB por
+El paquete ensambla en una matriz de trabajo y copia sus valores a la final. La conserva porque escribir en la matriz final
+exige tocar campos internos y no cubre el fallback; se quitará cuando exista `retarget!`. En la viga Q2, los valores ocupan unos 200 MB por
 rank con p = 4, y los índices otro tanto: por cálculo, la matriz de trabajo cuesta **unos 3 kB/GDL**. El presupuesto para
 100 M GDL en el clúster es de 15 kB/GDL.
 
