@@ -28,9 +28,19 @@ Consecuencias que condicionan todo el plan:
 3. **Red lenta entre nodos.** Ethernet por TCP tiene latencias de decenas de µs, frente a ~1 µs en
    InfiniBand. Además, con LACP un único flujo TCP no pasa de 10 Gb/s. Los intercambios de halo
    con subdominios grandes se toleran bien. Las reducciones globales (productos escalares de CG) y
-   los niveles gruesos de AMG, que van limitados por latencia, son los que sufrirán. Estrategia:
-   **usar un solo nodo siempre que quepa en memoria** y pasar a varios nodos solo por memoria,
-   midiendo cuánto se pierde. Esas medidas servirán de argumento para la decisión de red
+   los niveles gruesos de AMG, que van limitados por latencia, son los que sufrirán.
+
+   Pero cada nodo trae su propia memoria: con 3 nodos el ancho de banda total se triplica, y por
+   la red solo pasa la frontera (halo y reducciones), no la matriz. Por eso repartir entre nodos
+   puede **acelerar** un solve limitado por memoria (punto 2), aunque el problema quepa en uno. La
+   red pesa más cuanto menos trabajo tiene cada nodo (la superficie baja más despacio que el
+   volumen), cuantos más ranks comparten la tarjeta y cuantas más reducciones hace el método.
+   Estimación sin medir para 30 M GDL Q2 por nodo: leer la matriz cuesta unos 0,3 s por producto
+   y el halo, unos pocos ms.
+
+   Estrategia: **medir 1 nodo frente a 3 con el mismo problema**, separando el tiempo de los
+   productos del de las reducciones y los niveles gruesos de AMG, en lugar de suponer que un nodo
+   es mejor siempre que quepa. Esas medidas servirán también de argumento para la decisión de red
    (25/100G o InfiniBand) que la propia especificación deja abierta.
 4. **Topología L3.** Con 8 CCD, el reparto de ranks por CCD (`--map-by l3cache`, o ver qué
    ofrece Hydra/OpenMPI) y la configuración NPS de la BIOS influyen en el rendimiento. Hay que
@@ -179,7 +189,8 @@ y conviene dejar preparado lo necesario para que el primer día en el clúster s
 5. **E/S:** el flujo previsto (escritura local y sincronización al final) encaja con `.pvtu`
    (una pieza por rank). Vigilar el número de ficheros pequeños en GlusterFS y considerar HDF5
    (HyperFEM ya tiene `HyperFEMHDF5Ext`) para casos grandes.
-6. Repetir los barridos de las fases B y C en 1 nodo y después en 2–3 nodos.
+6. Repetir los barridos de las fases B y C en 1 nodo y después en 2–3 nodos. Incluir el mismo
+   problema, que quepa en un nodo, resuelto en 1 y en 3 nodos (consecuencia 3).
 
 Las GPU FP64 previstas quedan fuera de este plan.
 
