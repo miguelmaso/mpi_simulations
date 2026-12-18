@@ -78,6 +78,9 @@ sweep = format(now(), "yyyymmdd-HHMMSS")
 datadir = default_datadir()
 println("Estudio $study, barrido $sweep: $(length(combos)) ejecuciones → $datadir/runs/")
 
+# Precompilar el caso una vez, antes de lanzar los procesos: si no, todos los ranks lo intentan a la vez.
+dry || run(`julia --project=$case -e 'using Pkg; Pkg.precompile()'`)
+
 failed = 0
 for c in combos
   params = merge(fixed, c)

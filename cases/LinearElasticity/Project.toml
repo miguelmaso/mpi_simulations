@@ -1,3 +1,6 @@
+name = "LinearElasticity"
+uuid = "aafa6277-df11-49e1-a115-e02a45b23ccf"
+
 [deps]
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Gridap = "56d4f2e9-7ea1-5844-9cf6-b9c51ca7ce8e"
@@ -8,7 +11,11 @@ HyperFEMKernels = "c52e38e0-a033-47df-8a03-a6c4ac881830"
 HyperFEMKernelsGridapDistributedExt = "46c2a4ce-be27-4466-9a5b-45c03a613487"
 MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
 PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 
 [sources]
 HyperFEMDistributed = {path = "../../packages/HyperFEMDistributed"}
 HyperFEMKernelsGridapDistributedExt = {path = "../../packages/HyperFEMKernelsGridapDistributedExt"}
+
+[compat]
+PrecompileTools = "1.4.0"

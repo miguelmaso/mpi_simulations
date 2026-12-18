@@ -18,6 +18,7 @@ using HyperFEMKernels
 using HyperFEMKernelsGridapDistributedExt   # AffineKernelOperator con espacios distribuidos
 using MPI
 using Dates: now
+using PrecompileTools: @compile_workload
 using HyperFEMDistributed     # registro de ejecuciones, near-null space, diagnóstico de PETSc
 
 export main, main_mpi, warmup_mpi
@@ -340,6 +341,18 @@ function warmup_mpi(; parts=nothing, kwargs...)
     map_main(_ -> println("=== Calentamiento (compilación JIT): resultados no válidos ==="), ranks)
     main(ranks, parts_; kwargs..., cells=2 .* parts_, record=false, vtk=false)
     map_main(_ -> println("=== Fin del calentamiento ===\n"), ranks)
+  end
+end
+
+# Precompilación: el calentamiento con un proceso, con los dos ensambladores, deja el código
+# compilado en la caché del paquete (~/.julia/compiled). Los procesos lo cargan del mismo fichero
+# en lugar de compilarlo cada uno, y la memoria del compilador no se queda en cada proceso.
+# Ver docs/memoria_por_proceso.md.
+@compile_workload begin
+  redirect_stdout(devnull) do
+    for assembler in (AffineFEOperator, AffineKernelOperator)
+      warmup_mpi(; order=2, nullspace=true, assembler)
+    end
   end
 end
 

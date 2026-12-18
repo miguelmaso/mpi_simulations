@@ -5,8 +5,7 @@
 #   --n N                elementos por vector y por rank
 #   --ntimes k           repeticiones de cada kernel
 # Registro: --run-id, --study, --sweep, --tag, --no-record (como en LinearElasticity)
-include(joinpath(@__DIR__, "src", "Stream.jl"))
-using .Stream
+using Stream
 
 function parse_args(args)
   kw = Dict{Symbol,Any}()

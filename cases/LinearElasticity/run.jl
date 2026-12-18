@@ -20,8 +20,7 @@
 #   --sweep id           barrido dentro del estudio
 #   --tag t              etiqueta libre (repetible)
 #   --no-record          no escribir registro
-include(joinpath(@__DIR__, "src", "LinearElasticity.jl"))
-using .LinearElasticity
+using LinearElasticity
 using Gridap: AffineFEOperator
 using HyperFEMKernels: AffineKernelOperator
 
@@ -64,5 +63,5 @@ function parse_args(args)
 end
 
 args = parse_args(ARGS)
-warmup_mpi(; args...)   # compilación JIT fuera de las medidas
+warmup_mpi(; args...)   # lo que la precompilación no cubra, fuera de las medidas
 main_mpi(; args...)

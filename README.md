@@ -24,7 +24,7 @@ mpi_simulations/
 │           └── PetscDiagnostics.jl  # ksp_view, log de PETSc, residuos
 ├── cases/                        # qué se calcula: una carpeta con su Project.toml por caso
 │   ├── LinearElasticity/
-│   │   ├── src/                  #   formulación, ensamblaje (Gridap o HyperFEMKernels), solver
+│   │   ├── src/                  #   formulación, ensamblaje (Gridap o HyperFEMKernels), solver, precompilación
 │   │   └── run.jl                #   punto de entrada: params → registro
 │   └── Stream/                   # ancho de banda de memoria de la máquina (Copy, Triad)
 │       ├── src/
