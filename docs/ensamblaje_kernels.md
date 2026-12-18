@@ -2,7 +2,8 @@
 
 15-dic-2026. Viga Q2 de 540 000 GDL (144×12×12 celdas), portátil en perfil `performance`, 1 hilo por rank,
 HyperFEMKernels 0.3.1. Barridos: `strong_q2_beam` 20261215-154713, `strong_q2_beam_kernels` 20261215-155601,
-`strong_q2_beam_kernels_general` 20261215-160611 (sin los atajos para celdas iguales o afines).
+`strong_q2_beam_kernels_general` 20261215-160611 (sin los atajos para celdas iguales o afines; el estudio
+se ha retirado).
 
 ## Cómo se reparte
 Cada rank ensambla sus celdas y envía a sus dueños las filas que no son suyas. Lo hace

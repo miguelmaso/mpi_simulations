@@ -18,6 +18,7 @@ threads = 1
 cells = [144, 12, 12]           # 144 divisible por todos los p; ~14 GB de pico con p = 1
 order = 2
 nullspace = true
+assembler = "gridap"
 
 [sweep]
 nprocs = [1, 2, 3, 4, 6, 8, 12]

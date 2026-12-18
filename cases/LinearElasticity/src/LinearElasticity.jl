@@ -1,14 +1,12 @@
 """
-Elasticidad lineal distribuida, ensamblada con los kernels compilados de HyperFEMKernels.
-
-Mismo problema, malla, espacios y solver que `cases/LinearElasticity`: solo cambia el ensamblaje
-(paquete `HyperFEMKernelsGridapDistributedExt`).
+Elasticidad lineal distribuida con Gridap, GridapDistributed y GridapPETSc. El operador se ensambla con Gridap
+(`AffineFEOperator`) o con los kernels compilados de HyperFEMKernels (`AffineKernelOperator`); el resto es común.
 
 Problema: viga en voladizo 3D (L × B × H) empotrada en x = 0 y con una
 tracción uniforme vertical en la cara x = L. Se compara la flecha media en
 la punta con la solución de Timoshenko como validación.
 """
-module LinearElasticityKernels
+module LinearElasticity
 
 using Gridap
 using Gridap.Algebra: symbolic_setup, numerical_setup, solve!
@@ -34,7 +32,7 @@ const DEFAULTS = (
   order = 1,                       # orden de interpolación de los elementos
   E = 210.0e3, ν = 0.3,            # acero
   q = 1.0,                         # tracción en la punta [MPa], dirección -z
-  general_cells = false,           # true: sin atajos para celdas iguales o afines (coste de una malla distorsionada)
+  assembler = AffineFEOperator,    # o AffineKernelOperator
   # aggressive_coarsening 0: no elevar al cuadrado el grafo en el primer nivel de GAMG;
   # con elementos Q2 3D ese grafo es enorme (más del doble de memoria en el setup)
   petsc_options = "-ksp_type cg -pc_type gamg -pc_gamg_aggressive_coarsening 0 " *
@@ -57,7 +55,7 @@ const TAGS_XMIN = [1, 3, 5, 7, 13, 15, 17, 19, 25]
 const TAGS_XMAX = [2, 4, 6, 8, 14, 16, 18, 20, 26]
 
 # Parámetros que describen el problema y la discretización (van a run.toml → [params])
-const PARAM_KEYS = (:L, :B, :H, :cells, :order, :E, :ν, :q, :general_cells, :petsc_options,
+const PARAM_KEYS = (:L, :B, :H, :cells, :order, :E, :ν, :q, :assembler, :petsc_options,
                     :nullspace, :blocksize, :vtk)
 
 """
@@ -103,14 +101,15 @@ function main(ranks, parts; kwargs...)
   σ(ε) = λ * tr(ε) * one(ε) + 2 * μ * ε
 
   degree = 2 * p.order
-  traction = VectorValue(0.0, 0.0, -p.q)
   Ω = Triangulation(model)
+  dΩ = Measure(Ω, degree)
   Γtip = BoundaryTriangulation(model; tags="tip")
-  dΩ, dΓtip = Measure(Ω, degree), Measure(Γtip, degree)
+  dΓtip = Measure(Γtip, degree)
+
+  traction = VectorValue(0.0, 0.0, -p.q)
   a(u, v) = ∫(ε(v) ⊙ (σ ∘ ε(u))) * dΩ
   l(v) = ∫(v ⋅ traction) * dΓtip
-  use_general_cells(p.general_cells)
-  A, b, seconds = assemble(a, l, U, V)
+  A, b, seconds = assemble(p.assembler, a, l, U, V)
   stop!("assembly")
   mstats = matrix_stats(A)
 
@@ -166,7 +165,7 @@ function main(ranks, parts; kwargs...)
     println("Procesos MPI        : ", length(g), "  partición ", parts, "  núcleos ", cores)
     println("Elementos           : ", p.cells, "  (orden ", p.order, ")")
     println("Grados de libertad  : ", ndofs)
-    println("Ensamblaje          : HyperFEMKernels", p.general_cells ? ", celdas generales" : "")
+    println("Ensamblaje          : ", nameof(p.assembler))
     println("Solver              : petsc", p.nullspace ? " + near-null space" : "", ", block size ", p.blocksize)
     println("Iteraciones         : ", iterations)
     println("Flecha punta (FEM)  : ", δ_fem)
@@ -182,8 +181,8 @@ function main(ranks, parts; kwargs...)
     run = Dict(
       "run" => Dict("id" => p.run_id, "study" => p.study, "sweep" => p.sweep, "tags" => p.tags,
                     "timestamp" => string(now()), "status" => "ok"),
-      "case" => Dict("name" => "LinearElasticityKernels", "problem" => "cantilever_beam"),
-      "params" => merge(Dict(ascii_key(k) => getproperty(p, k) for k in PARAM_KEYS),
+      "case" => Dict("name" => "LinearElasticity", "problem" => "cantilever_beam"),
+      "params" => merge(Dict(ascii_key(k) => record_value(getproperty(p, k)) for k in PARAM_KEYS),
                         Dict("parts" => parts)),
       "env" => Dict("host" => gethostname(), "nprocs" => length(g),
                     "threads_per_rank" => Threads.nthreads(),
@@ -242,15 +241,28 @@ end
 "Nombre ASCII de un parámetro para el registro (claves fáciles de escribir): ν → nu."
 ascii_key(k::Symbol) = k === :ν ? "nu" : String(k)
 
+"Valor de un parámetro para el registro: los constructores, por su nombre."
+record_value(v) = v
+record_value(T::Type) = string(nameof(T))
+
 # ---------------------------------------------------------------------------
 # Ensamblaje
 # ---------------------------------------------------------------------------
 """
-Matriz y vector con los kernels compilados, y segundos de cada paso en este proceso: `operator` (kernels y patrón
-disperso), `allocate` (reservar la matriz) y `assemble` (integrar y sumar las filas de otros ranks), el único
-que se repite al reensamblar.
+    assemble(constructor, a, l, U, V) -> A, b, seconds
+
+Matriz y vector del problema, y segundos de cada paso del ensamblaje en este proceso.
 """
-function assemble(a, l, U, V)
+function assemble(::Type{AffineFEOperator}, a, l, U, V)
+  t_operator = @elapsed op = AffineFEOperator(a, l, U, V)    # Gridap ensambla al construir
+  get_matrix(op), get_vector(op), (; operator=t_operator)
+end
+
+"""
+Con HyperFEMKernels los pasos son `operator` (kernels y patrón disperso), `allocate` (reservar la matriz) y
+`assemble` (integrar y sumar las filas de otros ranks), el único que se repite al reensamblar.
+"""
+function assemble(::Type{AffineKernelOperator}, a, l, U, V)
   t_operator = @elapsed op = AffineKernelOperator(a, l, U, V)
   map(HyperFEMKernels.work_summary(op)) do w
     isempty(w.fallback) || error("HyperFEMKernels deja partes de la forma a Gridap: $(w.fallback)")
@@ -258,18 +270,6 @@ function assemble(a, l, U, V)
   t_allocate = @elapsed (A, b) = allocate_matrix_and_vector(op)
   t_assemble = @elapsed assemble_matrix_and_vector!(A, b, op)
   A, b, (; operator=t_operator, allocate=t_allocate, assemble=t_assemble)
-end
-
-"""
-Con `true` desactiva los atajos de HyperFEMKernels para celdas que son copias trasladadas (una sola matriz
-elemental para todas) o afines (geometría una vez por celda). Da el mismo resultado con el coste de ensamblaje
-de una malla distorsionada. Se lee al construir el operador.
-"""
-function use_general_cells(on)
-  for k in ("HFK_UNIFORM_CELLS", "HFK_AFFINE_GEOMETRY")
-    ENV[k] = on ? "0" : "1"
-  end
-  HyperFEMKernels.read_env_settings!()
 end
 
 # ---------------------------------------------------------------------------
