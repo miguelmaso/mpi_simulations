@@ -12,7 +12,7 @@ modificar y GridapDistributed 0.4.18.
 | 2. Tipo del operador | Supertipos abstractos en el núcleo | HyperFEMKernels y HyperFEM |
 | 3. Integrales vacías | Ignorarlas al capturar la forma | HyperFEMKernels (una línea) |
 | 4. Memoria | Escribir directamente en la matriz final | HyperFEMKernels (un punto de entrada) |
-| 5. Funciones internas | Pedir que una sea pública; escribir el resto | GridapDistributed |
+| 5. Funciones internas | Esperar a GridapDistributed 0.5 y usar `assemble` de PartitionedArrays 0.5 | extensión |
 
 ## 1. Enviar filas en lugar de integrar celdas fantasma
 
@@ -169,10 +169,15 @@ resultado es exacto.
 |---|---|---|
 | `_setup_prange_impl_` | particiones de filas y columnas, y vecinos | **hecho:** sustituida por funciones públicas de PartitionedArrays |
 | `_setup_prange_without_ghosts` | filas sin fantasmas | **hecho:** no hace falta al enviar filas |
-| `assemble_coo_with_column_owner!` | enviar los índices con el dueño de cada columna | pedir a GridapDistributed que sea pública |
+| `assemble_coo_with_column_owner!` | enviar los índices con el dueño de cada columna | desaparece en GridapDistributed 0.5 |
 
-El dueño de la columna importa: con esqueletos, una parte recibe GDL que no conocía. Mientras tanto, conviene fijar la
-versión de GridapDistributed.
+El dueño de la columna solo hace falta con esqueletos, donde una parte recibe GDL que no conocía; con integrales de
+volumen y de contorno no. GridapDistributed 0.5 (PartitionedArrays 0.5) elimina la función, y
+`assemble(A; reuse = true)` y `assemble!` de PartitionedArrays 0.5 hacen lo mismo: el patrón se intercambia una vez y
+después solo los valores. Probado en un proceso con la rama de GridapDistributed 0.5: funciona si las filas propias van
+primero, y los espacios FE las intercalan con las fantasma. Jordi Manyer propone añadir el orden "propias y luego
+fantasma" como opción ([PR 218](https://github.com/gridap/GridapDistributed.jl/pull/218)). Hasta esa versión, la
+compatibilidad del paquete ya impide que entre GridapDistributed 0.5.
 
 ## Orden propuesto
 1. PR a HyperFEMKernels con las integrales vacías.
