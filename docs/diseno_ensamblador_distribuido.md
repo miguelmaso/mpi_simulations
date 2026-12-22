@@ -1,6 +1,6 @@
 # Diseño del ensamblador distribuido
 
-16-dic-2026. Para discutir con MultiSimOLab. Parte del prototipo
+16-dic-2026, actualizado el 22-dic. Para discutir con MultiSimOLab. Parte del prototipo
 [HyperFEMKernelsGridapDistributedExt](../packages/HyperFEMKernelsGridapDistributedExt/README.md), que ya aplica el punto 1.
 Salvo que se indique, las medidas son de un segundo prototipo, fuera del repositorio, con HyperFEMKernels 0.3.1 sin
 modificar y GridapDistributed 0.4.18.
@@ -9,9 +9,9 @@ modificar y GridapDistributed 0.4.18.
 | Decisión | Propuesta | Dónde se cambia |
 |---|---|---|
 | 1. Filas compartidas | Integrar solo celdas propias y **enviar filas** | extensión (**hecho**) |
-| 2. Tipo del operador | Supertipos abstractos en el núcleo | HyperFEMKernels y HyperFEM |
-| 3. Integrales vacías | Ignorarlas al capturar la forma | HyperFEMKernels (una línea) |
-| 4. Memoria | Escribir directamente en la matriz final | HyperFEMKernels (un punto de entrada) |
+| 2. Tipo del operador | Supertipos abstractos en el núcleo | HyperFEMKernels y HyperFEM ([issue 128](https://github.com/MultiSimOLab/HyperFEMKernels.jl/issues/128)) |
+| 3. Integrales vacías | Ignorarlas al capturar la forma | HyperFEMKernels (**hecho**, PR 118, versión 0.3.2) |
+| 4. Memoria | Escribir directamente en la matriz final con `retarget!` | HyperFEMKernels ([PR 129](https://github.com/MultiSimOLab/HyperFEMKernels.jl/pull/129), cambios de la revisión aplicados) |
 | 5. Funciones internas | Esperar a GridapDistributed 0.5 y usar `assemble` de PartitionedArrays 0.5 | extensión |
 
 ## 1. Enviar filas en lugar de integrar celdas fantasma
@@ -73,7 +73,7 @@ nulos) en Q1 y Q2, y con dos campos y un bloque nulo.
 **Una sola estrategia, sin opción para elegir.** Las medidas `with_ghost` dan error, porque sumarían dos veces.
 
 ### Resultado en el paquete
-El paquete envía filas, pero conserva la matriz de trabajo y la copia (punto 4), que el prototipo evitaba. Frente a su
+Esta tabla es anterior a `retarget!`: el paquete aún copiaba de una matriz de trabajo (punto 4). Frente a su
 versión anterior, con `with_ghost`, en la misma tanda (elasticidad lineal Q2, media de dos ejecuciones):
 
 | Malla | p | Reensamblar, celdas iguales [ms] | Reensamblar, celdas generales [ms] | Primer ensamblaje, celdas iguales [s] |
@@ -127,42 +127,62 @@ de una lista vacía, captura el `BoundsError` y deja la integral a Gridap. El re
 - si la integral vacía está en `a`, cualquier fallback desactiva el patrón por bloques y ese rank reserva **todos** los
   bloques entre campos, aunque sean nulos.
 
-Ocurre con volumen, contorno y esqueleto. **Propuesta**, en `capture` (`src/tree.jl`), dentro del bucle:
-
-```julia
-for (trian, arr) in dc.dict
-    num_cells(trian) == 0 && continue      # nada que integrar en esta parte
-```
-
-Probado cambiando la función en memoria, con dos campos: sin fallbacks ni bloques de más (146 004 no nulos, los mismos que
-sin la integral vacía, frente a 147 004 hoy), `update` conserva el camino rápido y funciona aunque todas las integrales estén
-vacías. No se ha pasado la batería de tests de HyperFEMKernels. Es útil también en serie y puede proponerse ya, como PR
-independiente.
+Ocurre con volumen, contorno y esqueleto. **Hecho:** `capture` (`src/tree.jl`) salta las triangulaciones sin celdas
+(PR 118, en HyperFEMKernels 0.3.2).
 
 ## 4. Memoria: escribir en la matriz final
-El paquete ensambla en una matriz de trabajo y copia sus valores a la final. La conserva porque escribir en la matriz final
-exige tocar campos internos y no cubre el fallback; se quitará cuando exista `retarget!`. En la viga Q2, los valores ocupan unos 200 MB por
-rank con p = 4, y los índices otro tanto: por cálculo, la matriz de trabajo cuesta **unos 3 kB/GDL**. El presupuesto para
-100 M GDL en el clúster es de 15 kB/GDL.
+Antes, cada parte ensamblaba en una matriz de trabajo, con la numeración de sus espacios, y copiaba los valores a la
+matriz local de la distribuida. Esa matriz local tiene otro orden (filas y columnas propias primero) y más entradas (las
+que calculan otras partes).
 
-El motor escribe cada coeficiente en `nzval[nzpos[...]]`: basta con cambiar `nzpos` para que escriba en otra matriz. Las
-posiciones 0 se ignoran. El prototipo lo hace modificando campos internos (`op.pattern`, `SkeletonData.nzpos`) y el
-resultado es exacto.
+**Propuesta, ya en un PR ([PR 129](https://github.com/MultiSimOLab/HyperFEMKernels.jl/pull/129)):**
 
-| Viga Q2, celdas iguales | p = 4 | p = 12 |
+```julia
+HyperFEMKernels.retarget!(op, A0, rows, cols)   # el GDL (i, j) va a la entrada (rows[i], cols[j]) de A0
+```
+
+- Recibe la numeración, no las posiciones. El motor traduce una vez las posiciones de celdas y caras, y los bucles no
+  cambian.
+- Lo que ensambla Gridap (fallback) sigue la misma numeración, con un envoltorio de la matriz que traduce `(i, j)`.
+- Solo cambia la matriz: residuos, cargas e incógnitas mantienen la numeración de los espacios.
+- Vale para todos los operadores que comparten el patrón (`same_pattern`). Si `update` cambia el patrón, se vuelve a la
+  numeración de los espacios. En el paquete, si una parte cambia de patrón se reconstruye el operador entero, porque las
+  demás guardan entradas que esa parte les enviaba.
+- Da un error con `jacobian = :matrixfree` y con `constraints`.
+
+El paquete de este repositorio ya lo usa en la rama `retarget`, que necesita la rama del mismo nombre de HyperFEMKernels.
+
+### Medidas
+Viga Q2, 144 × 12 × 12 celdas (540 288 GDL), celdas iguales, 1 hilo por rank, portátil, la misma versión de
+HyperFEMKernels en los dos casos. La matriz tiene la misma norma con y sin `retarget!`.
+
+| | p = 4 | p = 12 |
 |---|---|---|
-| Paquete, con copia (otra medida) | 107 ms | 83 ms |
-| Escritura directa | 57 ms | 41 ms |
+| Reensamblar: copia → `retarget!` | 104 → 77 ms | 83 → 57 ms |
+| Memoria del operador, la matriz y el vector | 9,4 → 5,6 kB/GDL | 9,8 → 6,0 kB/GDL |
+| Construir el operador | 1,5 → 1,9 s | 1,4 → 1,5–1,7 s |
 
-**Propuesta para el núcleo:** una función que reciba la estructura final y la correspondencia de posiciones, por ejemplo
-`retarget!(op, A0, positions)`. La usaría la extensión y serviría para otros formatos.
+- Reensamblar es un 26–32 % más rápido. El prototipo que modificaba campos internos medía 57 y 41 ms en otra tanda, así
+  que no se compara directamente.
+- **El pico de un solve lineal no baja.** Con p = 12 sube de 23,8 a 25,2 GiB, por memoria temporal que Julia aún no ha
+  liberado. Con un `GC.gc()` tras ensamblar quedan 22,7 y 22,9 GiB. El caso lineal descarta el operador antes del
+  solver, así que la memoria ahorrada no está en el pico. Debería notarse en problemas no lineales, donde el operador
+  sigue vivo (no medido). Aparte, el `GC.gc()` ahorra 1 GiB en cualquier caso.
+- **`nzpos` sigue pesando:** 26 kB por celda en Q2 y 147 kB en Q3, también en celdas fantasma que no se integran.
 
-- **Fallback:** Gridap escribe por índices de GDL, no por `nzpos`. Su ensamblador necesitaría la misma
-  correspondencia de filas y columnas (`GenericAssemblyStrategy` la admite). Sin probar.
-- **`update`:** si cambia el patrón, hay que rehacer la correspondencia.
-- **`nzpos` también pesa:** 26 kB por celda en Q2 y 147 kB en Q3, y se reserva incluso para celdas fantasma que no
-  se integran.
-- **El pico no bajará solo con esto:** lo marca GAMG, y GridapPETSc hace además su propia copia de la matriz.
+### Revisión (Jesús, 22-dic)
+Aprueba el enfoque y prefiere esta interfaz a construir el patrón con una numeración dada, porque las posiciones habría
+que buscarlas igualmente en la matriz distribuida. Pide tres cambios:
+
+1. Un `MatrixFreeJacobian` de un operador ensamblado con fallback renumeraba su propia matriz de fallback, que está en la
+   numeración de los espacios.
+2. `LaggedAssembled` debe dar un error con un operador con `retarget!`.
+3. Precisar la documentación: se acepta una matriz anterior con la misma estructura, y un Newton estándar mezclaría dos
+   numeraciones.
+
+Aplicados en la rama `retarget`, con los menores: índices `≤ 0` como ausentes y el error de estructura menciona
+`retarget!`. Que un operador ensamblado entero por Gridap pierda la numeración en cada `update` queda documentado y, si
+hace falta, para otro PR. El paquete distribuido no cambia.
 
 ## 5. Funciones internas de GridapDistributed
 | Función | Para qué | Propuesta |
@@ -180,16 +200,16 @@ fantasma" como opción ([PR 218](https://github.com/gridap/GridapDistributed.jl/
 compatibilidad del paquete ya impide que entre GridapDistributed 0.5.
 
 ## Orden propuesto
-1. PR a HyperFEMKernels con las integrales vacías.
-2. Acordar los supertipos y `retarget!`, que son los cambios del núcleo.
-3. Pasar el paquete al envío de filas, con `AffineKernelOperator` y `KernelOperator`. **Hecho.** Falta escribir en la
-   matriz final, que depende de `retarget!`.
+1. PR a HyperFEMKernels con las integrales vacías. **Hecho** (0.3.2).
+2. Acordar los supertipos ([issue 128](https://github.com/MultiSimOLab/HyperFEMKernels.jl/issues/128)) y fusionar
+   `retarget!` ([PR 129](https://github.com/MultiSimOLab/HyperFEMKernels.jl/pull/129)).
+3. Pasar el paquete al envío de filas, con `AffineKernelOperator` y `KernelOperator`. **Hecho.** La escritura directa
+   está en la rama `retarget` y pasará a `main` cuando se publique una versión con `retarget!`.
 4. `KernelFunctional` distribuido (suma, mínimo y máximo entre ranks) y variables internas.
 5. Medir entre nodos cuando haya acceso al clúster.
 
 ## Preguntas para MultiSimOLab
 - ¿Hay algún caso previsto en el que convenga `with_ghost`? Si no, una sola estrategia simplifica todo.
-- ¿Aceptáis `retarget!` como interfaz, o preferís que el motor construya el patrón con una numeración dada?
 - ¿El producto matrix-free distribuido va en la misma extensión? Con celdas propias necesita dos intercambios de vectores
   por producto: traer `x` y sumar `y`.
 
